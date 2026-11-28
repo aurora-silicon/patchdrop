@@ -33,11 +33,33 @@
     "shortDescription": "Send, track and iterate on Linux kernel patches",
     "longDescription": "PatchDrop is a desktop home for Linux kernel patches and RFCs: drop patches, get plain-English checks and the right maintainers, send a test to yourself, submit, follow the review on lore.kernel.org and Patchwork, and post v2 with collected tags in one click.",
     "license": "MIT",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
     "linux": {
-      "deb": { "depends": ["git", "perl", "python3", "python3-venv"] },
-      "rpm": { "depends": ["git", "perl", "python3"] }
+      "deb": {
+        "depends": [
+          "git",
+          "perl",
+          "python3",
+          "python3-venv"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "git",
+          "perl",
+          "python3"
+        ]
+      }
     },
-    "macOS": { "minimumSystemVersion": "11.0" }
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    }
   }
 }

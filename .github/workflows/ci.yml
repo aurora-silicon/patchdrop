@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  B4_VERSION: "0.16.0"
+
+jobs:
+  test:
+    name: Tests (core e2e, MCP guardrail, UI)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev patchelf
+      - name: b4 (for the end-to-end tests)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/b4"
+          "$RUNNER_TEMP/b4/bin/pip" install --quiet "b4==$B4_VERSION"
+          echo "PATCHDROP_B4=$RUNNER_TEMP/b4/bin/b4" >> "$GITHUB_ENV"
+      - name: Format and lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: Core unit + end-to-end (real git and b4, mock lore/SMTP)
+        run: cargo test -p patchdrop-core --features send
+      - name: MCP guardrail (standalone build, send code not compiled)
+        env:
+          PATCHDROP_GUARDRAIL_STANDALONE: "1"
+        run: cargo test -p patchdrop-mcp
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Playwright
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+  bundle:
+    name: Bundle (${{ matrix.name }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            args: ""
+          - name: linux-aarch64
+            os: ubuntu-22.04-arm
+            args: ""
+          - name: macos-universal
+            os: macos-latest
+            args: "--target universal-apple-darwin"
+          - name: windows-x86_64
+            os: windows-latest
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macos-universal' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev patchelf rpm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          # Signing is used when these secrets exist; otherwise bundles are unsigned
+          # (macOS builds are ad-hoc signed so they run on Apple Silicon).
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: ${{ matrix.args }}
+      - name: Checksums
+        shell: bash
+        run: |
+          cd target
+          find . -path '*/release/bundle/*' -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \) -print0 \
+            | xargs -0 shasum -a 256 > "$GITHUB_WORKSPACE/SHA256SUMS-${{ matrix.name }}.txt" || true
+          cat "$GITHUB_WORKSPACE/SHA256SUMS-${{ matrix.name }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patchdrop-${{ matrix.name }}
+          path: |
+            target/**/release/bundle/**/*.deb
+            target/**/release/bundle/**/*.rpm
+            target/**/release/bundle/**/*.AppImage
+            target/**/release/bundle/**/*.dmg
+            target/**/release/bundle/**/*.msi
+            target/**/release/bundle/**/*-setup.exe
+            SHA256SUMS-${{ matrix.name }}.txt
+          if-no-files-found: warn
