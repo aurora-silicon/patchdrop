@@ -1,0 +1,29 @@
+[package]
+name = "patchdrop-app"
+description = "PatchDrop desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "patchdrop_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "patchdrop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
+patchdrop-core = { path = "../crates/patchdrop-core", features = ["send"] }
+patchdrop-mcp = { path = "../crates/patchdrop-mcp" }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

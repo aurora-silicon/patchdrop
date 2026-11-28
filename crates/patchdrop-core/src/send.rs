@@ -186,3 +186,86 @@ impl crate::hub::Hub {
         }
     }
 }
+
+/// Generate a new ed25519 signing key (base64 seed, the format patatt reads).
+pub fn new_signing_key() -> String {
+    use rand::RngCore;
+    let mut seed = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut seed);
+    base64(&seed)
+}
+
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                s.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                s.push('=');
+            }
+        }
+    }
+    s
+}
+
+fn b4_web(ws: &Workspace, cwd: &std::path::Path, args: &[&str], secrets: &SendSecrets) -> Result<String> {
+    let b4 = ws.b4.as_ref().ok_or_else(|| CoreError::Invalid("The patch engine is not ready yet.".into()))?;
+    let (env, _files) = ephemeral_env(ws, false, secrets)?;
+    let o = b4.cmd(cwd, &env).arg("send").args(args.iter().copied()).stdin("\n").run()?;
+    let log = o.combined();
+    if !o.ok() || log.contains("CRITICAL") {
+        let msg = log.lines().filter(|l| l.contains("CRITICAL") || l.contains("rror") || l.contains("response")).collect::<Vec<_>>().join("\n");
+        return Err(CoreError::Invalid(format!("kernel.org didn't accept the request:\n{}", if msg.is_empty() { log } else { msg })));
+    }
+    Ok(log)
+}
+
+/// kernel.org web relay, step 1: email a one-time code to the user. (User clicked "Verify".)
+pub fn web_auth_new(ws: &Workspace, cwd: &std::path::Path, secrets: &SendSecrets) -> Result<String> {
+    b4_web(ws, cwd, &["--web-auth-new"], secrets)
+}
+
+/// kernel.org web relay, step 2: confirm the code. (User pasted it and clicked "Confirm".)
+pub fn web_auth_verify(ws: &Workspace, cwd: &std::path::Path, code: &str, secrets: &SendSecrets) -> Result<String> {
+    let code = code.trim();
+    if code.is_empty() || code.contains(char::is_whitespace) || code.starts_with('-') {
+        return Err(CoreError::Invalid("Paste the code exactly as it appears in the email.".into()));
+    }
+    b4_web(ws, cwd, &["--web-auth-verify", code], secrets)
+}
+
+/// Log in to the mail server without sending anything.
+pub fn smtp_test(server: &str, port: u16, enc: SmtpEncryption, user: &str, pass: &str) -> Result<()> {
+    use lettre::transport::smtp::authentication::Credentials;
+    use lettre::SmtpTransport;
+    let b = match enc {
+        SmtpEncryption::Ssl => SmtpTransport::relay(server),
+        SmtpEncryption::Tls => SmtpTransport::starttls_relay(server),
+        SmtpEncryption::Plain if crate::config::is_loopback(server) => Ok(SmtpTransport::builder_dangerous(server)),
+        SmtpEncryption::Plain => return Err(CoreError::Invalid("Unencrypted mail is only allowed to a server on this computer.".into())),
+    }
+    .map_err(|e| CoreError::Invalid(format!("Mail server {server}: {e}")))?;
+    let mut b = b.port(port).timeout(Some(std::time::Duration::from_secs(20)));
+    if !pass.is_empty() {
+        crate::run::register_secret(pass);
+        b = b.credentials(Credentials::new(user.into(), pass.into()));
+    }
+    match b.build().test_connection() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(CoreError::Invalid(format!("Couldn't connect to {server}:{port}."))),
+        Err(e) => Err(CoreError::Invalid(crate::run::redact(&format!("{server} refused the login: {e}. Check the app password.")))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_matches_reference() {
+        assert_eq!(super::base64(b"hello"), "aGVsbG8=");
+        assert_eq!(super::base64(&[0u8; 32]).len(), 44);
+        assert_eq!(super::new_signing_key().len(), 44);
+    }
+}
