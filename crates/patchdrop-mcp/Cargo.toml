@@ -1,0 +1,26 @@
+[package]
+name = "patchdrop-mcp"
+description = "PatchDrop's local MCP server (stdio + localhost HTTP). Cannot send mail by construction."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "patchdrop-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# NOTE: no "send" feature. Do not add it: the MCP server must not be able to send mail.
+patchdrop-core = { path = "../patchdrop-core", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tiny_http.workspace = true
+rand.workspace = true
+ureq = { workspace = true, features = ["json"] }
+dirs = "5"
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -22,3 +22,7 @@ pub mod workspace;
 
 #[cfg(feature = "send")]
 pub mod send;
+
+/// True when this build of the core can send mail. The MCP crate's guardrail
+/// test asserts this is false when it is built on its own.
+pub const SEND_COMPILED: bool = cfg!(feature = "send");
