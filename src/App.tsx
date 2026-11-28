@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Inbox, Settings as SettingsIcon, Upload, CircleCheck, CircleAlert } from "lucide-react";
+import { ListChecks, Mail, Settings as SettingsIcon, Upload, CircleCheck, CircleAlert, AtSign } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Spinner, ToastProvider, useToast } from "@/components/common";
 import { SendModal } from "@/components/SendModal";
@@ -11,8 +11,12 @@ import { Composer, Dropzone } from "@/pages/Compose";
 import { Submissions } from "@/pages/Submissions";
 import { Thread } from "@/pages/Thread";
 import { Settings } from "@/pages/Settings";
+import { InboxPage } from "@/pages/inbox/Inbox";
+import { Accounts } from "@/pages/accounts/Accounts";
+import { mailApi } from "@/lib/mailApi";
+import type { MailAccount } from "@/lib/mailTypes";
 
-type View = { name: "compose"; id?: string } | { name: "submissions" } | { name: "thread"; id: string } | { name: "settings" } | { name: "onboarding" };
+type View = { name: "compose"; id?: string } | { name: "submissions" } | { name: "thread"; id: string } | { name: "settings" } | { name: "onboarding" } | { name: "inbox" } | { name: "accounts" };
 
 function Logo() {
   return (
@@ -32,6 +36,7 @@ function Shell() {
   const [subs, setSubs] = React.useState<Submission[]>([]);
   const [view, setView] = React.useState<View>({ name: "compose" });
   const [modal, setModal] = React.useState<SendPreview | null>(null);
+  const [mailAccounts, setMailAccounts] = React.useState<MailAccount[]>([]);
   const [dark, setDark] = React.useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
 
   React.useEffect(() => {
@@ -53,6 +58,7 @@ function Shell() {
         const st = await api.appState();
         setState(st);
         await refresh();
+        mailApi.accounts().then(setMailAccounts).catch(() => {});
         const ready = (st.identity.transport.kind === "web_relay" && st.identity.transport.verified) || st.identity.transport.kind === "smtp";
         if (!ready || !st.kernel_tree) setView({ name: "onboarding" });
         // AI requests that arrived while the window was closed.
@@ -97,7 +103,9 @@ function Shell() {
 
   const nav = [
     { key: "compose", label: "Drop, Check, Send", icon: Upload, go: () => setView({ name: "compose" }), active: view.name === "compose" },
-    { key: "submissions", label: "My Submissions", icon: Inbox, go: () => setView({ name: "submissions" }), active: view.name === "submissions" || view.name === "thread", badge: unread },
+    { key: "submissions", label: "My Submissions", icon: ListChecks, go: () => setView({ name: "submissions" }), active: view.name === "submissions" || view.name === "thread", badge: unread },
+    { key: "inbox", label: "Inbox", icon: Mail, go: () => setView({ name: "inbox" }), active: view.name === "inbox" },
+    { key: "accounts", label: "Mail accounts", icon: AtSign, go: () => setView({ name: "accounts" }), active: view.name === "accounts" },
     { key: "settings", label: "Settings", icon: SettingsIcon, go: () => setView({ name: "settings" }), active: view.name === "settings" },
   ];
 
@@ -194,6 +202,8 @@ function Shell() {
             }}
           />
         )}
+        {view.name === "inbox" && <InboxPage hasAccount={mailAccounts.length > 0} onConnect={() => setView({ name: "accounts" })} />}
+        {view.name === "accounts" && <Accounts name={state.identity.name} email={state.identity.email} onUseRelay={() => setView({ name: "onboarding" })} onChange={setMailAccounts} />}
         {view.name === "settings" && <Settings state={state} onChange={setState} dark={dark} setDark={setDark} />}
       </main>
 
