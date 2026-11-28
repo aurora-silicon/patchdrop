@@ -97,10 +97,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Pass signing settings to the bundler only when the secrets exist: an empty
+      # Pass signing settings and OAuth client ids (compiled in with option_env!)
+      # to the build only when the secrets exist: an empty
       # APPLE_CERTIFICATE makes Tauri try to import an empty .p12 and fail.
       # Without them, macOS bundles are ad-hoc signed and the rest are unsigned.
-      - name: Signing settings (only when configured)
+      - name: Signing and OAuth settings (only when configured)
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -111,8 +112,14 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PATCHDROP_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.PATCHDROP_OAUTH_GOOGLE_CLIENT_ID }}
+          PATCHDROP_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.PATCHDROP_OAUTH_GOOGLE_CLIENT_SECRET }}
+          PATCHDROP_OAUTH_MICROSOFT_CLIENT_ID: ${{ secrets.PATCHDROP_OAUTH_MICROSOFT_CLIENT_ID }}
+          PATCHDROP_OAUTH_MICROSOFT_CLIENT_SECRET: ${{ secrets.PATCHDROP_OAUTH_MICROSOFT_CLIENT_SECRET }}
+          PATCHDROP_OAUTH_YAHOO_CLIENT_ID: ${{ secrets.PATCHDROP_OAUTH_YAHOO_CLIENT_ID }}
+          PATCHDROP_OAUTH_YAHOO_CLIENT_SECRET: ${{ secrets.PATCHDROP_OAUTH_YAHOO_CLIENT_SECRET }}
         run: |
-          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD PATCHDROP_OAUTH_GOOGLE_CLIENT_ID PATCHDROP_OAUTH_GOOGLE_CLIENT_SECRET PATCHDROP_OAUTH_MICROSOFT_CLIENT_ID PATCHDROP_OAUTH_MICROSOFT_CLIENT_SECRET PATCHDROP_OAUTH_YAHOO_CLIENT_ID PATCHDROP_OAUTH_YAHOO_CLIENT_SECRET; do
             val="${!v}"
             [ -n "$val" ] || continue
             d="EOF_$RANDOM$RANDOM"
