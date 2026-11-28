@@ -131,8 +131,10 @@ jobs:
         shell: bash
         run: |
           cd target
+          # sha256sum on Linux and Git Bash (Windows has no shasum), shasum on macOS
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
           find . -path '*/release/bundle/*' -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \) -print0 \
-            | xargs -0 shasum -a 256 > "$GITHUB_WORKSPACE/SHA256SUMS-${{ matrix.name }}.txt" || true
+            | xargs -0 $sum > "$GITHUB_WORKSPACE/SHA256SUMS-${{ matrix.name }}.txt" || true
           cat "$GITHUB_WORKSPACE/SHA256SUMS-${{ matrix.name }}.txt"
       - uses: actions/upload-artifact@v4
         with:
