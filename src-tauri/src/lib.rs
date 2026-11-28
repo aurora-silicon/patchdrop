@@ -508,6 +508,71 @@ async fn discard(ctx: State<'_, Arc<Ctx>>, id: String) -> CmdResult<()> {
     blocking(move || c.hub.discard(&id).map_err(err)).await
 }
 
+#[derive(Serialize)]
+struct Exported {
+    dir: PathBuf,
+    mbox: PathBuf,
+    files: usize,
+    command: String,
+}
+
+/// No working mail? Write the series exactly as Submit would send it (same
+/// checks, so the DCO must be certified) for `git send-email`. Sends nothing.
+#[tauri::command]
+async fn export_series(ctx: State<'_, Arc<Ctx>>, id: String) -> CmdResult<Exported> {
+    let c = ctx.inner().clone();
+    blocking(move || {
+        let sub = c.hub.get(&id).map_err(err)?;
+        let blockers = sub
+            .preflight
+            .as_ref()
+            .map(|p| p.blockers.clone())
+            .unwrap_or_default();
+        if !blockers.is_empty() {
+            return Err(format!(
+                "Fix these first (the same checks as Submit): {}",
+                blockers.join(" ")
+            ));
+        }
+        let rendered = c.hub.render(&id).map_err(err)?;
+        let dir = c.paths.data.join("outbox").join(format!(
+            "{}-v{}",
+            patchdrop_core::util::slug(&sub.title),
+            sub.version
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let mut mbox = String::new();
+        for (i, r) in rendered.iter().enumerate() {
+            let name = format!("{i:04}-{}.eml", patchdrop_core::util::slug(&r.subject));
+            patchdrop_core::config::write_private(&dir.join(name), r.raw.as_bytes())
+                .map_err(err)?;
+            mbox.push_str("From patchdrop Mon Sep 17 00:00:00 2001\n");
+            for line in r.raw.lines() {
+                if line.starts_with("From ") {
+                    mbox.push('>');
+                }
+                mbox.push_str(line);
+                mbox.push('\n');
+            }
+            mbox.push('\n');
+        }
+        let mbox_path = dir.join("series.mbox");
+        patchdrop_core::config::write_private(&mbox_path, mbox.as_bytes()).map_err(err)?;
+        let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        Ok(Exported {
+            command: format!(
+                "git send-email --no-thread --confirm=always {}/*.eml",
+                q(&dir.display().to_string())
+            ),
+            files: rendered.len(),
+            mbox: mbox_path,
+            dir,
+        })
+    })
+    .await
+}
+
 // ---------------------------------------------------------------- sending (human only)
 
 #[derive(Serialize)]
@@ -800,6 +865,7 @@ pub fn run() {
             rerun_preflight,
             certify_dco,
             discard,
+            export_series,
             prepare_send,
             preview_request,
             pending_approvals,

@@ -183,3 +183,16 @@ for (const path of ["/", "/?onboarded=1"]) {
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
   });
 }
+
+test("no working mail: export for git send-email only after the DCO tick, sending nothing", async ({ page }) => {
+  await page.goto("/?onboarded=1");
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await expect(page.getByRole("heading", { name: /load VCE firmware/ })).toBeVisible();
+  await expect(page.getByTestId("export-series")).toBeDisabled();
+  await page.getByLabel("I certify the Developer Certificate of Origin 1.1 for these patches").check();
+  await page.getByTestId("dco-certify").click();
+  await expect(page.getByTestId("export-series")).toBeEnabled();
+  await page.getByTestId("export-series").click();
+  await expect(page.getByTestId("export-command")).toContainText("git send-email --no-thread --confirm=always");
+  expect(await sent(page)).toHaveLength(0);
+});

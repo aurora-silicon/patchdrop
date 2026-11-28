@@ -151,6 +151,7 @@ function ThreadPane({ id, onBack }: { id: string; onBack: () => void }) {
   const [t, setT] = React.useState<MailThread | null>(null);
   const [draft, setDraft] = React.useState<MailDraft | null>(null);
   const [preview, setPreview] = React.useState<MailSendPreview | null>(null);
+  const [fallback, setFallback] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     (async () => {
@@ -254,7 +255,27 @@ function ThreadPane({ id, onBack }: { id: string; onBack: () => void }) {
               spellCheck
             />
             <Findings findings={findings} />
+            {fallback && (
+              <div className="flex flex-col gap-1 text-sm" data-testid="reply-fallback">
+                <span>Saved. PatchDrop sent nothing; send it yourself with:</span>
+                <pre className="overflow-x-auto rounded-md border bg-muted/40 p-2 font-mono text-xs">{fallback}</pre>
+              </div>
+            )}
             <div className="flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                title="No working mail? Save this reply as a file and get the git send-email command."
+                onClick={async () => {
+                  try {
+                    await mailApi.saveDraft(draft);
+                    setFallback((await mailApi.fallbackCommand(draft.id)).command);
+                  } catch (e) {
+                    toast(errorText(e), "error");
+                  }
+                }}
+              >
+                No working mail?
+              </Button>
               <Button variant="ghost" onClick={async () => { await mailApi.discardDraft(draft.id); setDraft(null); }}>Discard</Button>
               <Button
                 variant="outline"

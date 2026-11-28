@@ -499,6 +499,13 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       case "discard":
         db.subs = db.subs.filter((s) => s.id !== id);
         return null;
+      case "export_series": {
+        const s = get(id);
+        const b = s.preflight?.blockers ?? [];
+        if (b.length) throw new Error(`Fix these first (the same checks as Submit): ${b.join(" ")}`);
+        const dir = `~/.local/share/org.aurorasilicon.patchdrop/outbox/${s.id}-v${s.version}`;
+        return { dir, mbox: `${dir}/series.mbox`, files: s.patches.length + 1, command: `git send-email --no-thread --confirm=always '${dir}'/*.eml` };
+      }
       case "prepare_send":
         return preview(request(id, a.kind as SendKind, "ui"));
       case "preview_request": {

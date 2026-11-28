@@ -51,6 +51,8 @@ export const api = {
   /** The Sign-off (DCO) step's button. Only called after the human ticked the certification box. */
   certifyDco: (id: string, req: { version: number; dco_version: string; certified: true }) => call<Submission>("certify_dco", { id, req }),
   discard: (id: string) => call<void>("discard", { id }),
+  /** Write the series for git send-email (same checks as Submit). Sends nothing. */
+  exportSeries: (id: string) => call<{ dir: string; mbox: string; files: number; command: string }>("export_series", { id }),
 
   prepareSend: (id: string, kind: SendKind) => call<SendPreview>("prepare_send", { id, kind }),
   previewRequest: (requestId: string) => call<SendPreview>("preview_request", { requestId }),

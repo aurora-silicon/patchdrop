@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  FileDown,
   AlertCircle,
   Bot,
   CheckCircle2,
@@ -23,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { DiffView, Spinner, useToast } from "@/components/common";
 import { RecipientPills } from "@/components/RecipientPills";
 import { DcoStep, dcoStatusOf } from "@/components/DcoStep";
@@ -221,6 +223,7 @@ export function Composer({
   const tips = pf?.issues.filter((i) => !(i.severity === "error" && !i.autofixable)) ?? [];
   const dcoCertified = dcoStatusOf(sub, signer).certified;
   const canSubmit = !!pf?.ok && dcoCertified;
+  const [exported, setExported] = React.useState<{ dir: string; mbox: string; files: number; command: string } | null>(null);
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-5 py-6">
@@ -381,11 +384,42 @@ export function Composer({
 
       <DcoStep sub={sub} signer={signer} onChange={onChange} />
 
+      <Dialog open={!!exported} onOpenChange={(o) => !o && setExported(null)}>
+        {exported && (
+          <DialogContent aria-describedby="export-desc">
+            <DialogTitle>Series written for git send-email</DialogTitle>
+            <DialogDescription id="export-desc">
+              {exported.files} messages in {exported.dir} (also as one mbox: {exported.mbox}). PatchDrop sent nothing. To send them yourself:
+            </DialogDescription>
+            <pre className="overflow-x-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs" data-testid="export-command">{exported.command}</pre>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => navigator.clipboard?.writeText(exported.command).then(() => toast("Command copied."))}>Copy command</Button>
+              <Button onClick={() => setExported(null)}>Done</Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+
       <div className="sticky bottom-0 -mx-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/95 p-3 shadow-lg backdrop-blur">
         <div className="text-sm text-muted-foreground">
           {busy ? <Spinner label={busy} /> : reflected ? <span className="flex items-center gap-1.5"><CheckCircle2 className="size-4 text-success" aria-hidden /> Test sent. Check how it looks in your inbox.</span> : "Tip: send a test to yourself first."}
         </div>
         <div className="flex gap-2">
+          <Button
+            variant="ghost"
+            disabled={!!busy || !canSubmit}
+            title="No working mail? Write the series to files and get the git send-email command."
+            data-testid="export-series"
+            onClick={async () => {
+              try {
+                setExported(await api.exportSeries(sub.id));
+              } catch (e) {
+                toast(errorText(e), "error");
+              }
+            }}
+          >
+            <FileDown /> Export
+          </Button>
           <Button variant="secondary" onClick={() => send("test_to_myself")} disabled={!!busy} data-testid="send-test">
             <FlaskConical /> Send Test to Myself
           </Button>
