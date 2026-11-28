@@ -33,9 +33,10 @@ envelope sender, `Signed-off-by` and patatt identity are the address you
 chose. A domain is recognised as iCloud from its MX records, and **Send Test
 to Myself** confirms iCloud accepts the From before anything goes to a list.
 Several send-as addresses per account; pick the default in *Mail accounts*.
-No working mail at all? Patches still go through the kernel.org web relay,
-and a reply can be saved as a file with the matching `git send-email`
-command.
+No working mail at all? Patches still go through the kernel.org web relay;
+or **Export** writes the series exactly as Submit would send it (same checks,
+DCO included) as files plus an mbox with the matching `git send-email`
+command, and a reply can be saved the same way from the inbox.
 
 Every email leaves only through one confirmation dialog that shows exactly
 what will be sent. Nothing is ever sent without your click.
