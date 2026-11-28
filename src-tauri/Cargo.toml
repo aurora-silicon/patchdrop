@@ -23,7 +23,14 @@ serde.workspace = true
 serde_json.workspace = true
 patchdrop-core = { path = "../crates/patchdrop-core", features = ["send"] }
 patchdrop-mcp = { path = "../crates/patchdrop-mcp" }
+patchdrop-connect = { path = "../crates/patchdrop-connect" }
+patchdrop-mail = { path = "../crates/patchdrop-mail", features = ["send"] }
+rand.workspace = true
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+patchdrop-mail = { path = "../crates/patchdrop-mail", features = ["send", "testkit"] }
+tempfile.workspace = true

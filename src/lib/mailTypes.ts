@@ -58,6 +58,8 @@ export interface Candidate {
   smtp: Endpoint;
   auth: AuthKind[];
   note?: string | null;
+  /** Suggested sign-in name; null means ask (e.g. the primary iCloud address). */
+  login?: string | null;
 }
 
 export interface Discovery {
@@ -69,7 +71,7 @@ export interface Discovery {
   needs_graph?: boolean;
 }
 
-export type ProbeStepName = "dns" | "tcp" | "tls" | "greeting" | "auth" | "send_as";
+export type ProbeStepName = "dns" | "tcp" | "tls" | "greeting" | "start_tls" | "auth" | "send_as" | "close";
 
 export interface ProbeStep {
   step: ProbeStepName;
@@ -81,6 +83,8 @@ export interface ProbeStep {
 
 export interface UntrustedCert {
   sha256: string;
+  /** Colon-separated form to compare with what the server shows. */
+  display?: string;
   subject: string;
   issuer: string;
 }
@@ -106,6 +110,7 @@ export interface Deliverability {
   checks: DeliverabilityCheck[];
   /** What kernel lists and lore will do with mail from this domain. */
   lists: string[];
+  summary?: string;
 }
 
 export interface AccountSetup {

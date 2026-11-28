@@ -266,6 +266,7 @@ export type UiEvent =
   | { type: "focus"; submission_id: string; view: string }
   | { type: "changed"; submission_id: string }
   | { type: "reply_drafted"; submission_id: string; msgid: string }
+  | { type: "mail_drafted"; draft_id: string; thread_id: string }
   | { type: "approval_requested"; request: ApprovalRequest };
 
 export interface SmtpSetup {

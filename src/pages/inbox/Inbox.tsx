@@ -157,6 +157,10 @@ function ThreadPane({ id, onBack }: { id: string; onBack: () => void }) {
       try {
         const th = await mailApi.thread(id);
         setT(th);
+        // A reply already drafted here (by you earlier, or by an AI assistant) opens ready to review.
+        const ids = new Set(th.messages.map((m) => m.msgid));
+        const existing = (await mailApi.drafts()).find((d) => d.in_reply_to && ids.has(d.in_reply_to));
+        if (existing) setDraft(existing);
         const unread = th.messages.filter((m) => m.unread).map((m) => m.msgid);
         if (unread.length) await mailApi.setRead(unread, true);
       } catch (e) {

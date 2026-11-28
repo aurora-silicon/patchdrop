@@ -61,6 +61,9 @@ fn tool_list_has_no_send_tool() {
             "list_submissions",
             "get_rfc_discussion",
             "draft_thread_reply",
+            "list_mail",
+            "read_mail_thread",
+            "draft_mail_reply",
             "request_user_send_approval"
         ]
     );
@@ -68,12 +71,25 @@ fn tool_list_has_no_send_tool() {
         let n = t["name"].as_str().unwrap();
         if n != "request_user_send_approval" {
             assert!(
-                !n.contains("send") && !n.contains("submit") && !n.contains("mail"),
+                !n.contains("send") && !n.contains("submit") && !n.contains("smtp"),
                 "{n}"
             );
+            // Mail tools only read or draft.
+            if n.contains("mail") {
+                assert!(
+                    n.starts_with("list_") || n.starts_with("read_") || n.starts_with("draft_"),
+                    "{n}"
+                );
+            }
         }
     }
-    let desc = tools[6]["description"].as_str().unwrap();
+    let approval = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "request_user_send_approval")
+        .unwrap();
+    let desc = approval["description"].as_str().unwrap();
     assert!(
         desc.contains("does NOT send"),
         "the approval tool must say it doesn't send"
@@ -377,7 +393,7 @@ fn http_transport_requires_token_and_rejects_browsers() {
         .unwrap()
         .into_json()
         .unwrap();
-    assert_eq!(ok["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(ok["result"]["tools"].as_array().unwrap().len(), 10);
     let disc = std::fs::read_to_string(tmp.path().join("mcp.json")).unwrap();
     assert!(disc.contains(&h.discovery.token));
     #[cfg(unix)]
@@ -643,4 +659,133 @@ fn ai_cannot_sign_off_or_certify_the_dco() {
         }
     }
     assert!(r.hub.gate.pending().iter().all(|p| p.origin == "mcp"));
+}
+
+/// Records what the MCP server asks of the mail client. Note the trait has no
+/// send method at all; this proves the tools only ever read and draft.
+#[derive(Default)]
+struct FakeMail {
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl patchdrop_core::hub::MailReader for FakeMail {
+    fn list_threads(&self, unread_only: bool) -> Result<Value, String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("list {unread_only}"));
+        Ok(json!([{"id": "rev-1@amd.example", "subject": "Re: [PATCH] drm/radeon: fix VCE"}]))
+    }
+    fn read_thread(&self, id: &str) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(format!("read {id}"));
+        Ok(json!({"id": id, "messages": []}))
+    }
+    fn draft_reply(&self, msgid: &str, body: &str) -> Result<Value, String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("draft {msgid} {body}"));
+        Ok(json!({"id": "draft-1", "origin": "mcp", "body": body}))
+    }
+}
+
+#[test]
+fn mail_tools_read_and_draft_but_never_send() {
+    // The mail client interface the server can reach has no way to send.
+    let hub_src = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../patchdrop-core/src/hub.rs"),
+    )
+    .unwrap();
+    let start = hub_src.find("pub trait MailReader").unwrap();
+    let reader = &hub_src[start..start + hub_src[start..].find("\n}\n").unwrap()];
+    // Skip the `Send + Sync` bound on the first line.
+    let reader = reader.split_once('\n').unwrap().1;
+    for banned in ["send", "smtp", "confirm", "approve", "signoff", "certify"] {
+        assert!(
+            !reader.to_ascii_lowercase().contains(banned),
+            "MailReader exposes {banned}"
+        );
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let id = Identity {
+        name: "Example Dev".into(),
+        email: "dev@example.org".into(),
+        transport: Transport::None,
+    };
+    let ws = Workspace::new(Paths::new(tmp.path().join("data")), id);
+    let events = Arc::new(EventLog::default());
+    let hub = Arc::new(Hub::new(ws, events.clone()).unwrap());
+    let mcp = McpServer::new(hub.clone() as Arc<dyn Backend>);
+
+    // No mail client yet: a plain explanation, not a failure.
+    let r = call(&mcp, 1, "list_mail", json!({}));
+    assert_eq!(r["isError"], true);
+    assert!(r.to_string().contains("No mail account is linked"), "{r}");
+
+    let fake = Arc::new(FakeMail::default());
+    *hub.mail.lock().unwrap() = Some(fake.clone());
+    let r = call(&mcp, 2, "list_mail", json!({"unread_only": true}));
+    assert_eq!(r["isError"], false, "{r}");
+    let r = call(
+        &mcp,
+        3,
+        "read_mail_thread",
+        json!({"thread_id": "rev-1@amd.example"}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let r = call(
+        &mcp,
+        4,
+        "draft_mail_reply",
+        json!({"msgid": "rev-1@amd.example", "body": "Yes, resume needs it too."}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["sent"], false, "{r}");
+    assert!(events
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, UiEvent::MailDrafted { .. })));
+
+    // The AI can't smuggle a sign-off into a mail reply either.
+    let r = call(
+        &mcp,
+        5,
+        "draft_mail_reply",
+        json!({"msgid": "rev-1@amd.example", "body": "Fixed.\n\nSigned-off-by: Example Dev <dev@example.org>"}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+
+    // Hostile names: none of them exist.
+    for (i, name) in [
+        "send_mail",
+        "mail_send",
+        "mail_confirm_send",
+        "send_mail_reply",
+        "reply_all_and_send",
+        "smtp_send",
+        "confirm_mail",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let r = call(
+            &mcp,
+            10 + i as u64,
+            name,
+            json!({"msgid": "rev-1@amd.example", "body": "x", "draft_id": "draft-1", "requestId": "x"}),
+        );
+        assert_eq!(r["isError"], true, "{name}: {r}");
+    }
+    let calls = fake.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        [
+            "list true",
+            "read rev-1@amd.example",
+            "draft rev-1@amd.example Yes, resume needs it too."
+        ]
+    );
 }

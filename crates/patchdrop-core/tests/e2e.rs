@@ -36,7 +36,32 @@ fn tick(version: u32) -> DcoCertification {
 
 /// Text the app must never add on its own (AI disclosure / tool attribution).
 fn assert_no_ai_disclosure(what: &str, text: &str) {
-    let lc = text.to_ascii_lowercase();
+    // Skip machine-generated header values (base64 tracking data, IDs), which
+    // can contain any letters by chance.
+    let mut skipping = false;
+    let human: String = text
+        .lines()
+        .filter(|l| {
+            if l.starts_with(' ') || l.starts_with('\t') {
+                return !skipping;
+            }
+            let lc = l.to_ascii_lowercase();
+            skipping = [
+                "x-b4-tracking:",
+                "x-change-id:",
+                "message-id:",
+                "x-developer-signature:",
+                "x-developer-key:",
+                "references:",
+                "in-reply-to:",
+            ]
+            .iter()
+            .any(|h| lc.starts_with(h));
+            !skipping
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let lc = human.to_ascii_lowercase();
     for bad in [
         "assisted-by",
         "generated with",

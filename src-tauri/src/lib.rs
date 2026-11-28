@@ -1,6 +1,7 @@
 //! PatchDrop desktop app: Tauri commands over `patchdrop-core`, the embedded
 //! MCP server, keychain-backed secrets and background lore/Patchwork sync.
 
+mod mail;
 mod secrets;
 
 use patchdrop_core::approval::{ApprovalRequest, SendKind};
@@ -755,6 +756,14 @@ pub fn run() {
                 _mcp: Mutex::new(handle),
             });
             app.manage(ctx.clone());
+            let mail_ctx = mail::MailCtx::new(ctx.clone());
+            *hub.mail.lock().unwrap() = Some(Arc::new(mail::MailBridge(mail_ctx.clone())));
+            app.manage(mail_ctx.clone());
+            // Check mail and lore every 10 minutes.
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(10 * 60));
+                let _ = mail_ctx.sync_all();
+            });
             // First run: set up b4 in the background.
             if need_engine {
                 let c = ctx.clone();
@@ -804,6 +813,29 @@ pub fn run() {
             draft_reply,
             save_reply,
             reroll,
+            mail::mail_accounts,
+            mail::mail_discover,
+            mail::mail_deliverability,
+            mail::mail_probe,
+            mail::mail_trust_cert,
+            mail::mail_oauth_start,
+            mail::mail_save_account,
+            mail::mail_remove_account,
+            mail::mail_set_default_from,
+            mail::mail_inbox,
+            mail::mail_sync,
+            mail::mail_thread,
+            mail::mail_set_read,
+            mail::mail_draft_reply,
+            mail::mail_drafts,
+            mail::mail_save_draft,
+            mail::mail_discard_draft,
+            mail::mail_check,
+            mail::mail_request_send,
+            mail::mail_confirm_send,
+            mail::mail_cancel_send,
+            mail::mail_apply_to_tree,
+            mail::mail_fallback_command,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PatchDrop");

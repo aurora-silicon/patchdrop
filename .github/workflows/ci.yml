@@ -38,6 +38,14 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
       - name: Core unit + end-to-end (real git and b4, mock lore/SMTP)
         run: cargo test -p patchdrop-core --features send
+      - name: Account linking (discovery, deliverability, probes vs mock IMAP/SMTP over TLS)
+        run: cargo test -p patchdrop-connect
+      - name: Mail engine, read-only build (no SMTP code compiled)
+        run: cargo test -p patchdrop-mail
+      - name: Mail engine with sending (mock iCloud IMAP/SMTP + lore, b4 apply)
+        run: cargo test -p patchdrop-mail --features send
+      - name: App mail glue end to end (iCloud alias, human-click send)
+        run: cargo test -p patchdrop-app
       - name: MCP guardrail (standalone build, send code not compiled)
         env:
           PATCHDROP_GUARDRAIL_STANDALONE: "1"

@@ -26,7 +26,7 @@ You cannot sign off patches either: the Signed-off-by line certifies the Develop
 does themselves in the app's Sign-off step for every version. Text containing a Signed-off-by line is refused; \
 get_preflight_status tells you when a sign-off or the DCO certification is still missing so you can point the user to it.";
 
-/// The seven tools. Kept as data so the guardrail test can inspect them.
+/// The tools (seven for submissions, three read/draft-only for mail). Kept as data so the guardrail test can inspect them.
 pub fn tools() -> Value {
     json!([
         {
@@ -97,6 +97,27 @@ pub fn tools() -> Value {
                     "in_reply_to": {"type": "string", "description": "Message-ID being answered (defaults to the newest message from someone else)."}
                 }
             },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
+        },
+        {
+            "name": "list_mail",
+            "title": "List kernel mail",
+            "description": "Read the user's kernel-mail inbox in PatchDrop: replies to their patches, review requests, threads they are Cc'd on, CI bots, merged with lore.kernel.org. Read only.",
+            "inputSchema": {"type": "object", "properties": {"unread_only": {"type": "boolean"}}},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
+        },
+        {
+            "name": "read_mail_thread",
+            "title": "Read a mail thread",
+            "description": "Read one kernel-mail thread (by its id from list_mail, or any Message-ID in it). Read only.",
+            "inputSchema": {"type": "object", "required": ["thread_id"], "properties": {"thread_id": {"type": "string"}}},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
+        },
+        {
+            "name": "draft_mail_reply",
+            "title": "Draft a mail reply",
+            "description": "Create a list-correct reply draft (plain text, quoted, threaded, from the user's chosen address) to a message in the inbox, with your text under the quote. The draft waits in PatchDrop; only the human can send it. Nothing is sent.",
+            "inputSchema": {"type": "object", "required": ["msgid", "body"], "properties": {"msgid": {"type": "string"}, "body": {"type": "string"}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
         },
         {
@@ -259,6 +280,14 @@ impl McpServer {
                 let body = s(a, "body").ok_or("body is required")?;
                 let d = b.draft_thread_reply(&id, s(a, "in_reply_to").as_deref(), &body, "mcp").map_err(e)?;
                 Ok(json!({"draft": d, "status": "drafted", "next": "The draft is in PatchDrop's reply box. The human reviews it and decides whether to send."}))
+            }
+            "list_mail" => b.list_mail(a.get("unread_only").and_then(|x| x.as_bool()).unwrap_or(false)).map_err(e),
+            "read_mail_thread" => b.read_mail_thread(&s(a, "thread_id").ok_or("thread_id is required")?).map_err(e),
+            "draft_mail_reply" => {
+                let msgid = s(a, "msgid").ok_or("msgid is required")?;
+                let body = s(a, "body").ok_or("body is required")?;
+                let d = b.draft_mail_reply(&msgid, &body, "mcp").map_err(e)?;
+                Ok(json!({"draft": d, "status": "drafted", "sent": false, "next": "The draft waits in PatchDrop's inbox. Only the human can send it, by clicking Send there."}))
             }
             "request_user_send_approval" => {
                 let id = req_id(a)?;

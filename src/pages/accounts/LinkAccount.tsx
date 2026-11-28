@@ -132,7 +132,7 @@ export function LinkAccount({ defaultName, defaultEmail, onLinked, onUseRelay }:
       setSetup({
         email,
         name,
-        login: d.provider?.login_differs ? "" : email,
+        login: c?.login ?? (d.provider?.login_differs ? "" : email),
         imap: c?.imap ?? { ...blank, port: 993 },
         smtp: c?.smtp ?? { ...blank, port: 587, security: "start_tls" },
         auth: c?.auth.find((a) => a !== "oauth2" || d.provider?.oauth_available) ?? "password",
@@ -313,7 +313,7 @@ export function LinkAccount({ defaultName, defaultEmail, onLinked, onUseRelay }:
               <div className="flex flex-col gap-2 rounded-lg border border-warning/50 bg-warning/5 p-3 text-sm" data-testid="trust-prompt">
                 <div className="font-medium">This server's certificate isn't from a known authority.</div>
                 <p>That's normal for your own server or Proton Mail Bridge, and a warning sign anywhere else. Compare the fingerprint with the one your server shows before trusting it.</p>
-                <code className="break-all text-xs">{untrusted.untrusted_cert.sha256}</code>
+                <code className="break-all text-xs">{untrusted.untrusted_cert.display || untrusted.untrusted_cert.sha256}</code>
                 <span className="text-xs text-muted-foreground">Issued to {untrusted.untrusted_cert.subject} by {untrusted.untrusted_cert.issuer}</span>
                 <label className="flex items-center gap-2">
                   <input type="checkbox" className="size-4 accent-primary" checked={trustTick} onChange={(e) => setTrustTick(e.target.checked)} />

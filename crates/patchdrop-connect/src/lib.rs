@@ -25,7 +25,7 @@
 //! provider the user picked, and the user's own mail servers.
 
 mod autoconfig;
-mod cert;
+pub mod cert;
 pub mod deliverability;
 pub mod discover;
 pub mod dns;

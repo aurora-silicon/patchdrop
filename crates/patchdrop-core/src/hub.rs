@@ -35,6 +35,11 @@ pub enum UiEvent {
         submission_id: String,
         msgid: String,
     },
+    /// An assistant drafted a reply in the mail inbox.
+    MailDrafted {
+        draft_id: String,
+        thread_id: String,
+    },
     /// Open the native send confirmation modal.
     ApprovalRequested {
         request: ApprovalRequest,
@@ -91,6 +96,24 @@ pub struct Discussion {
     pub note: Option<String>,
 }
 
+/// Read and draft access to the built-in mail client, provided by the app.
+/// Deliberately read/draft only: there is no way to send through it.
+pub trait MailReader: Send + Sync {
+    /// Kernel-mail threads (JSON array, newest first).
+    fn list_threads(&self, unread_only: bool) -> std::result::Result<serde_json::Value, String>;
+    /// One thread with its messages.
+    fn read_thread(&self, id: &str) -> std::result::Result<serde_json::Value, String>;
+    /// Create a reply draft (quoted, threaded, From = the user's chosen address)
+    /// with `body` under the quote. It waits in the app for the human.
+    fn draft_reply(
+        &self,
+        msgid: &str,
+        body: &str,
+    ) -> std::result::Result<serde_json::Value, String>;
+}
+
+const NO_MAIL: &str = "No mail account is linked in PatchDrop yet (Mail accounts). lore.kernel.org threads for submissions are available through get_rfc_discussion.";
+
 /// Everything an AI assistant may do. Note what is missing: sending.
 pub trait Backend: Send + Sync {
     fn stage_patch(&self, req: StageRequest, actor: &str) -> Result<Submission>;
@@ -113,6 +136,23 @@ pub trait Backend: Send + Sync {
         actor: &str,
     ) -> Result<ApprovalRequest>;
     fn default_kernel_tree(&self) -> Option<PathBuf>;
+    /// Kernel mail in the built-in inbox (read only).
+    fn list_mail(&self, _unread_only: bool) -> Result<serde_json::Value> {
+        Err(CoreError::Invalid(NO_MAIL.into()))
+    }
+    /// One mail thread (read only).
+    fn read_mail_thread(&self, _id: &str) -> Result<serde_json::Value> {
+        Err(CoreError::Invalid(NO_MAIL.into()))
+    }
+    /// Draft a reply to a mail message for the human to review.
+    fn draft_mail_reply(
+        &self,
+        _msgid: &str,
+        _body: &str,
+        _actor: &str,
+    ) -> Result<serde_json::Value> {
+        Err(CoreError::Invalid(NO_MAIL.into()))
+    }
 }
 
 pub struct HubState {
@@ -123,6 +163,8 @@ pub struct HubState {
 }
 
 pub struct Hub {
+    /// The app's mail client, once it is set up (read/draft only).
+    pub mail: Mutex<Option<Arc<dyn MailReader>>>,
     pub state: Mutex<HubState>,
     pub gate: ApprovalGate,
     pub ui: Arc<dyn UiSink>,
@@ -140,6 +182,7 @@ impl Hub {
     pub fn new(ws: Workspace, ui: Arc<dyn UiSink>) -> Result<Self> {
         let store = Store::open(&ws.paths.store())?;
         Ok(Self {
+            mail: Mutex::new(None),
             state: Mutex::new(HubState {
                 ws,
                 store,
@@ -434,6 +477,40 @@ impl Hub {
 impl Backend for Hub {
     fn default_kernel_tree(&self) -> Option<PathBuf> {
         self.lock().kernel_tree.clone()
+    }
+
+    fn list_mail(&self, unread_only: bool) -> Result<serde_json::Value> {
+        let m = self.mail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        m.ok_or_else(|| CoreError::Invalid(NO_MAIL.into()))?
+            .list_threads(unread_only)
+            .map_err(CoreError::Invalid)
+    }
+
+    fn read_mail_thread(&self, id: &str) -> Result<serde_json::Value> {
+        let m = self.mail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        m.ok_or_else(|| CoreError::Invalid(NO_MAIL.into()))?
+            .read_thread(id)
+            .map_err(CoreError::Invalid)
+    }
+
+    fn draft_mail_reply(&self, msgid: &str, body: &str, actor: &str) -> Result<serde_json::Value> {
+        if actor != "ui" && crate::dco::has_signoff_line(body) {
+            return Err(CoreError::Invalid(crate::dco::signoff_refusal("reply")));
+        }
+        let m = self.mail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let d = m
+            .ok_or_else(|| CoreError::Invalid(NO_MAIL.into()))?
+            .draft_reply(msgid, body)
+            .map_err(CoreError::Invalid)?;
+        self.ui.emit(UiEvent::MailDrafted {
+            draft_id: d
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .into(),
+            thread_id: msgid.into(),
+        });
+        Ok(d)
     }
 
     fn stage_patch(&self, mut req: StageRequest, actor: &str) -> Result<Submission> {

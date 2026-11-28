@@ -84,6 +84,9 @@ function Shell() {
         const s = await api.get(e.submission_id);
         upsert(s);
         setView(s.versions.some((v) => v.sent_at) && e.view !== "compose" ? { name: "thread", id: s.id } : { name: "compose", id: s.id });
+      } else if (e.type === "mail_drafted") {
+        setView({ name: "inbox" });
+        toast("An AI assistant drafted a reply. Open the thread to review it; nothing was sent.");
       } else if (e.type === "reply_drafted") {
         upsert(await api.get(e.submission_id));
         setView({ name: "thread", id: e.submission_id });

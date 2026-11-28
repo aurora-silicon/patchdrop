@@ -3148,13 +3148,17 @@ name = "patchdrop-app"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "patchdrop-connect",
  "patchdrop-core",
+ "patchdrop-mail",
  "patchdrop-mcp",
+ "rand 0.8.8",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tempfile",
 ]
 
 [[package]]
