@@ -36,6 +36,8 @@ function Shell() {
   const [subs, setSubs] = React.useState<Submission[]>([]);
   const [view, setView] = React.useState<View>({ name: "compose" });
   const [modal, setModal] = React.useState<SendPreview | null>(null);
+  // Bumped to bring the inbox back to its list (nav click, AI draft).
+  const [inboxKey, setInboxKey] = React.useState(0);
   const [mailAccounts, setMailAccounts] = React.useState<MailAccount[]>([]);
   const [dark, setDark] = React.useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
 
@@ -85,6 +87,7 @@ function Shell() {
         upsert(s);
         setView(s.versions.some((v) => v.sent_at) && e.view !== "compose" ? { name: "thread", id: s.id } : { name: "compose", id: s.id });
       } else if (e.type === "mail_drafted") {
+        setInboxKey((k) => k + 1);
         setView({ name: "inbox" });
         toast("An AI assistant drafted a reply. Open the thread to review it; nothing was sent.");
       } else if (e.type === "reply_drafted") {
@@ -107,7 +110,7 @@ function Shell() {
   const nav = [
     { key: "compose", label: "Drop, Check, Send", icon: Upload, go: () => setView({ name: "compose" }), active: view.name === "compose" },
     { key: "submissions", label: "My Submissions", icon: ListChecks, go: () => setView({ name: "submissions" }), active: view.name === "submissions" || view.name === "thread", badge: unread },
-    { key: "inbox", label: "Inbox", icon: Mail, go: () => setView({ name: "inbox" }), active: view.name === "inbox" },
+    { key: "inbox", label: "Inbox", icon: Mail, go: () => { setInboxKey((k) => k + 1); setView({ name: "inbox" }); }, active: view.name === "inbox" },
     { key: "accounts", label: "Mail accounts", icon: AtSign, go: () => setView({ name: "accounts" }), active: view.name === "accounts" },
     { key: "settings", label: "Settings", icon: SettingsIcon, go: () => setView({ name: "settings" }), active: view.name === "settings" },
   ];
@@ -206,7 +209,7 @@ function Shell() {
             }}
           />
         )}
-        {view.name === "inbox" && <InboxPage hasAccount={mailAccounts.length > 0} onConnect={() => setView({ name: "accounts" })} />}
+        {view.name === "inbox" && <InboxPage key={inboxKey} hasAccount={mailAccounts.length > 0} onConnect={() => setView({ name: "accounts" })} />}
         {view.name === "accounts" && <Accounts name={state.identity.name} email={state.identity.email} onUseRelay={() => setView({ name: "onboarding" })} onChange={setMailAccounts} />}
         {view.name === "settings" && <Settings state={state} onChange={setState} dark={dark} setDark={setDark} />}
       </main>
