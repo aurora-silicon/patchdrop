@@ -97,11 +97,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Build bundles
-        uses: tauri-apps/tauri-action@v0
+      # Pass signing settings to the bundler only when the secrets exist: an empty
+      # APPLE_CERTIFICATE makes Tauri try to import an empty .p12 and fail.
+      # Without them, macOS bundles are ad-hoc signed and the rest are unsigned.
+      - name: Signing settings (only when configured)
+        shell: bash
         env:
-          # Signing is used when these secrets exist; otherwise bundles are unsigned
-          # (macOS builds are ad-hoc signed so they run on Apple Silicon).
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -110,6 +111,20 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            val="${!v}"
+            [ -n "$val" ] || continue
+            d="EOF_$RANDOM$RANDOM"
+            { echo "$v<<$d"; echo "$val"; echo "$d"; } >> "$GITHUB_ENV"
+            echo "$v is set"
+          done
+          if [ -z "$APPLE_CERTIFICATE" ] && [ "$RUNNER_OS" = macOS ]; then
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "No Apple certificate: ad-hoc signing"
+          fi
+      - name: Build bundles
+        uses: tauri-apps/tauri-action@v0
         with:
           args: ${{ matrix.args }}
       - name: Checksums
