@@ -24,11 +24,21 @@ use std::sync::{Arc, Mutex};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
     /// Bring a submission to the front (after an MCP stage/metadata call).
-    Focus { submission_id: String, view: String },
-    Changed { submission_id: String },
-    ReplyDrafted { submission_id: String, msgid: String },
+    Focus {
+        submission_id: String,
+        view: String,
+    },
+    Changed {
+        submission_id: String,
+    },
+    ReplyDrafted {
+        submission_id: String,
+        msgid: String,
+    },
     /// Open the native send confirmation modal.
-    ApprovalRequested { request: ApprovalRequest },
+    ApprovalRequested {
+        request: ApprovalRequest,
+    },
 }
 
 pub trait UiSink: Send + Sync {
@@ -85,8 +95,20 @@ pub trait Backend: Send + Sync {
     fn get_preflight_status(&self, id: &str) -> Result<PreflightReport>;
     fn list_submissions(&self) -> Vec<SubmissionSummary>;
     fn get_rfc_discussion(&self, id: &str, refresh: bool) -> Result<Discussion>;
-    fn draft_thread_reply(&self, id: &str, msgid: Option<&str>, body: &str, actor: &str) -> Result<ReplyDraft>;
-    fn request_user_send_approval(&self, id: &str, kind: SendKind, note: &str, actor: &str) -> Result<ApprovalRequest>;
+    fn draft_thread_reply(
+        &self,
+        id: &str,
+        msgid: Option<&str>,
+        body: &str,
+        actor: &str,
+    ) -> Result<ReplyDraft>;
+    fn request_user_send_approval(
+        &self,
+        id: &str,
+        kind: SendKind,
+        note: &str,
+        actor: &str,
+    ) -> Result<ApprovalRequest>;
     fn default_kernel_tree(&self) -> Option<PathBuf>;
 }
 
@@ -106,18 +128,28 @@ pub struct Hub {
 }
 
 fn not_found(id: &str) -> CoreError {
-    CoreError::Invalid(format!("No submission with id '{id}'. Use list_submissions to see them."))
+    CoreError::Invalid(format!(
+        "No submission with id '{id}'. Use list_submissions to see them."
+    ))
 }
 
 impl Hub {
     pub fn new(ws: Workspace, ui: Arc<dyn UiSink>) -> Result<Self> {
         let store = Store::open(&ws.paths.store())?;
         Ok(Self {
-            state: Mutex::new(HubState { ws, store, threads: HashMap::new(), kernel_tree: None }),
+            state: Mutex::new(HubState {
+                ws,
+                store,
+                threads: HashMap::new(),
+                kernel_tree: None,
+            }),
             gate: ApprovalGate::new(),
             ui,
             lore: LoreClient::default(),
-            patchwork: vec![PatchworkClient::kernel_org(), PatchworkClient::freedesktop()],
+            patchwork: vec![
+                PatchworkClient::kernel_org(),
+                PatchworkClient::freedesktop(),
+            ],
         })
     }
 
@@ -126,7 +158,11 @@ impl Hub {
     }
 
     pub fn get(&self, id: &str) -> Result<Submission> {
-        self.lock().store.get(id).cloned().ok_or_else(|| not_found(id))
+        self.lock()
+            .store
+            .get(id)
+            .cloned()
+            .ok_or_else(|| not_found(id))
     }
 
     pub fn save(&self, s: Submission) -> Result<()> {
@@ -141,20 +177,36 @@ impl Hub {
     }
 
     /// Run a closure with the workspace and a mutable submission, then persist it.
-    pub fn with_sub<T>(&self, id: &str, f: impl FnOnce(&Workspace, &mut Submission) -> Result<T>) -> Result<T> {
+    pub fn with_sub<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&Workspace, &mut Submission) -> Result<T>,
+    ) -> Result<T> {
         let mut st = self.lock();
         let mut sub = st.store.get(id).cloned().ok_or_else(|| not_found(id))?;
         let r = f(&st.ws, &mut sub)?;
         sub.updated = now();
         st.store.upsert(sub)?;
         drop(st);
-        self.ui.emit(UiEvent::Changed { submission_id: id.to_string() });
+        self.ui.emit(UiEvent::Changed {
+            submission_id: id.to_string(),
+        });
         Ok(r)
     }
 
-    pub fn set_recipient(&self, id: &str, email: &str, removed: Option<bool>, field: Option<Field>) -> Result<Submission> {
+    pub fn set_recipient(
+        &self,
+        id: &str,
+        email: &str,
+        removed: Option<bool>,
+        field: Option<Field>,
+    ) -> Result<Submission> {
         self.with_sub(id, |_, s| {
-            let r = s.recipients.iter_mut().find(|r| r.email.eq_ignore_ascii_case(email)).ok_or_else(|| CoreError::Invalid(format!("{email} is not a recipient")))?;
+            let r = s
+                .recipients
+                .iter_mut()
+                .find(|r| r.email.eq_ignore_ascii_case(email))
+                .ok_or_else(|| CoreError::Invalid(format!("{email} is not a recipient")))?;
             if let Some(x) = removed {
                 r.removed = x;
             }
@@ -167,7 +219,11 @@ impl Hub {
 
     pub fn add_recipient(&self, id: &str, r: Recipient) -> Result<Submission> {
         self.with_sub(id, |_, s| {
-            if !s.recipients.iter().any(|x| x.email.eq_ignore_ascii_case(&r.email)) {
+            if !s
+                .recipients
+                .iter()
+                .any(|x| x.email.eq_ignore_ascii_case(&r.email))
+            {
                 s.recipients.push(r);
             }
             Ok(s.clone())
@@ -195,7 +251,13 @@ impl Hub {
         st.ws.render(&sub)
     }
 
-    pub fn reroll(&self, id: &str, paths: Vec<PathBuf>, branch: Option<String>, changelog: &str) -> Result<Submission> {
+    pub fn reroll(
+        &self,
+        id: &str,
+        paths: Vec<PathBuf>,
+        branch: Option<String>,
+        changelog: &str,
+    ) -> Result<Submission> {
         self.with_sub(id, |ws, s| {
             ws.reroll(s, &paths, branch.as_deref(), changelog)?;
             ws.preflight(s)?;
@@ -214,14 +276,28 @@ impl Hub {
 
     /// Track a submission that was sent before (by Message-ID), e.g. from another machine.
     pub fn import_sent(&self, msgid: &str) -> Result<Submission> {
-        let msgid = msgid.trim().trim_start_matches('<').trim_end_matches('>').trim_start_matches("https://lore.kernel.org/r/").trim_end_matches('/').to_string();
+        let msgid = msgid
+            .trim()
+            .trim_start_matches('<')
+            .trim_end_matches('>')
+            .trim_start_matches("https://lore.kernel.org/r/")
+            .trim_end_matches('/')
+            .to_string();
         let msgs = self.lore.fetch_thread(&msgid)?;
-        let root = msgs.iter().find(|m| m.msgid == msgid).or(msgs.first()).cloned().ok_or_else(|| CoreError::Invalid("Empty thread".into()))?;
+        let root = msgs
+            .iter()
+            .find(|m| m.msgid == msgid)
+            .or(msgs.first())
+            .cloned()
+            .ok_or_else(|| CoreError::Invalid("Empty thread".into()))?;
         let (prefix, title) = crate::patch::parse_subject(&root.subject);
-        let me = self.lock().ws.identity.email.clone();
         let view = build_view(&msgs, &root.from_email);
         let sub = Submission {
-            id: format!("{}-{}", crate::util::slug(&view.subject), crate::util::random_id(5)),
+            id: format!(
+                "{}-{}",
+                crate::util::slug(&view.subject),
+                crate::util::random_id(5)
+            ),
             title,
             mode: prefix.mode,
             version: prefix.version,
@@ -238,7 +314,14 @@ impl Hub {
             testing: String::new(),
             recipients: vec![],
             preflight: None,
-            versions: vec![SentVersion { version: prefix.version, msgid: Some(msgid.clone()), sent_at: Some(root.timestamp), reflected_at: None, tip: None, base: None }],
+            versions: vec![SentVersion {
+                version: prefix.version,
+                msgid: Some(msgid.clone()),
+                sent_at: Some(root.timestamp),
+                reflected_at: None,
+                tip: None,
+                base: None,
+            }],
             pending_trailers: view.trailers.clone(),
             ci: view.ci.clone(),
             patchwork: None,
@@ -248,7 +331,7 @@ impl Hub {
             reply_draft: None,
             changelog: String::new(),
             range_diff: None,
-            last_actor: if me.is_empty() { "ui".into() } else { "ui".into() },
+            last_actor: "ui".into(),
         };
         self.lock().threads.insert(sub.id.clone(), msgs);
         self.save(sub.clone())?;
@@ -289,7 +372,10 @@ impl Hub {
         self.lock().threads.insert(id.to_string(), all);
         self.with_sub(id, |_, s| {
             let current = s.version;
-            s.status = merge_status(view.status, pw.as_ref().and_then(|p| status_from_patchwork(&p.state)));
+            s.status = merge_status(
+                view.status,
+                pw.as_ref().and_then(|p| status_from_patchwork(&p.state)),
+            );
             s.ci = view.ci.clone();
             if let Some(p) = &pw {
                 let st = match p.check.as_str() {
@@ -299,14 +385,33 @@ impl Hub {
                     _ => None,
                 };
                 if let Some(state) = st {
-                    s.ci.push(crate::thread::CiResult { bot: "Patchwork checks".into(), state, summary: format!("Patchwork CI: {}", p.check), msgid: String::new() });
+                    s.ci.push(crate::thread::CiResult {
+                        bot: "Patchwork checks".into(),
+                        state,
+                        summary: format!("Patchwork CI: {}", p.check),
+                        msgid: String::new(),
+                    });
                 }
             }
             s.patchwork = pw.clone();
             // Only tags given on the latest sent version are pending for the next one.
-            let latest_sent = s.versions.iter().filter(|v| v.msgid.is_some()).map(|v| v.version).max().unwrap_or(current);
-            for t in view.trailers.iter().filter(|t| t.version == latest_sent || t.version == 0) {
-                if !s.pending_trailers.iter().any(|p| p.trailer == t.trailer && p.patch_index == t.patch_index) {
+            let latest_sent = s
+                .versions
+                .iter()
+                .filter(|v| v.msgid.is_some())
+                .map(|v| v.version)
+                .max()
+                .unwrap_or(current);
+            for t in view
+                .trailers
+                .iter()
+                .filter(|t| t.version == latest_sent || t.version == 0)
+            {
+                if !s
+                    .pending_trailers
+                    .iter()
+                    .any(|p| p.trailer == t.trailer && p.patch_index == t.patch_index)
+                {
                     s.pending_trailers.push(t.clone());
                 }
             }
@@ -352,7 +457,10 @@ impl Backend for Hub {
             sub
         };
         self.save(sub.clone())?;
-        self.ui.emit(UiEvent::Focus { submission_id: sub.id.clone(), view: "compose".into() });
+        self.ui.emit(UiEvent::Focus {
+            submission_id: sub.id.clone(),
+            view: "compose".into(),
+        });
         Ok(sub)
     }
 
@@ -383,7 +491,10 @@ impl Backend for Hub {
             }
             Ok(s.clone())
         })?;
-        self.ui.emit(UiEvent::Focus { submission_id: id.to_string(), view: "compose".into() });
+        self.ui.emit(UiEvent::Focus {
+            submission_id: id.to_string(),
+            view: "compose".into(),
+        });
         Ok(s)
     }
 
@@ -391,7 +502,10 @@ impl Backend for Hub {
         let s = self.get(id)?;
         let pf = s.preflight.clone().unwrap_or_default();
         let fmt = |f: Field| -> Vec<String> {
-            s.active_recipients().filter(|r| r.field == f).map(|r| format!("{} ({})", crate::maintainers::format_address(r), r.reason)).collect()
+            s.active_recipients()
+                .filter(|r| r.field == f)
+                .map(|r| format!("{} ({})", crate::maintainers::format_address(r), r.reason))
+                .collect()
         };
         Ok(PreflightReport {
             submission_id: s.id.clone(),
@@ -415,16 +529,34 @@ impl Backend for Hub {
             autofixes: pf.autofixes.clone(),
             to: fmt(Field::To),
             cc: fmt(Field::Cc),
-            patches: s.patches.iter().map(|p| format!("{}. {} (+{} -{})", p.index, p.title, p.insertions, p.deletions)).collect(),
+            patches: s
+                .patches
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{}. {} (+{} -{})",
+                        p.index, p.title, p.insertions, p.deletions
+                    )
+                })
+                .collect(),
         })
     }
 
     fn list_submissions(&self) -> Vec<SubmissionSummary> {
-        self.lock().store.all().iter().map(SubmissionSummary::from).collect()
+        self.lock()
+            .store
+            .all()
+            .iter()
+            .map(SubmissionSummary::from)
+            .collect()
     }
 
     fn get_rfc_discussion(&self, id: &str, refresh: bool) -> Result<Discussion> {
-        let s = if refresh { self.sync(id)? } else { self.get(id)? };
+        let s = if refresh {
+            self.sync(id)?
+        } else {
+            self.get(id)?
+        };
         let msgs = self.thread_messages(id);
         let me = self.lock().ws.identity.email.clone();
         let note = if s.current_msgid().is_none() {
@@ -443,21 +575,43 @@ impl Backend for Hub {
         })
     }
 
-    fn draft_thread_reply(&self, id: &str, msgid: Option<&str>, body: &str, actor: &str) -> Result<ReplyDraft> {
+    fn draft_thread_reply(
+        &self,
+        id: &str,
+        msgid: Option<&str>,
+        body: &str,
+        actor: &str,
+    ) -> Result<ReplyDraft> {
         let msgs = self.thread_messages(id);
         if msgs.is_empty() {
             return Err(CoreError::Invalid("No discussion loaded for this submission; call get_rfc_discussion with refresh=true first.".into()));
         }
         let me = self.lock().ws.identity.email.clone();
         let parent = match msgid {
-            Some(m) => msgs.iter().find(|x| x.msgid == m.trim_matches(['<', '>'])).ok_or_else(|| CoreError::Invalid(format!("Message {m} is not in this thread")))?,
+            Some(m) => msgs
+                .iter()
+                .find(|x| x.msgid == m.trim_matches(['<', '>']))
+                .ok_or_else(|| CoreError::Invalid(format!("Message {m} is not in this thread")))?,
             // Default: the newest message that isn't ours.
-            None => msgs.iter().rev().find(|m| !m.from_email.eq_ignore_ascii_case(&me)).unwrap_or(msgs.last().unwrap()),
+            None => msgs
+                .iter()
+                .rev()
+                .find(|m| !m.from_email.eq_ignore_ascii_case(&me))
+                .unwrap_or(msgs.last().unwrap()),
         };
         let mut d = reply::draft_for(parent, &me);
         if body.contains("\n>") || body.starts_with('>') {
             // The caller wrote an interleaved reply with its own quotes.
-            d.body = format!("On {}, {} wrote:\n{}", parent.date, if parent.from_name.is_empty() { &parent.from_email } else { &parent.from_name }, body.trim_end());
+            d.body = format!(
+                "On {}, {} wrote:\n{}",
+                parent.date,
+                if parent.from_name.is_empty() {
+                    &parent.from_email
+                } else {
+                    &parent.from_name
+                },
+                body.trim_end()
+            );
         } else if !body.trim().is_empty() {
             d.body.push_str(body.trim_end());
         }
@@ -469,17 +623,30 @@ impl Backend for Hub {
             s.last_actor = actor.to_string();
             Ok(())
         })?;
-        self.ui.emit(UiEvent::ReplyDrafted { submission_id: id.to_string(), msgid });
+        self.ui.emit(UiEvent::ReplyDrafted {
+            submission_id: id.to_string(),
+            msgid,
+        });
         Ok(d)
     }
 
-    fn request_user_send_approval(&self, id: &str, kind: SendKind, note: &str, actor: &str) -> Result<ApprovalRequest> {
+    fn request_user_send_approval(
+        &self,
+        id: &str,
+        kind: SendKind,
+        note: &str,
+        actor: &str,
+    ) -> Result<ApprovalRequest> {
         let s = self.get(id)?;
         if kind == SendKind::ThreadReply && s.reply_draft.is_none() {
-            return Err(CoreError::Invalid("There is no reply draft to send; use draft_thread_reply first.".into()));
+            return Err(CoreError::Invalid(
+                "There is no reply draft to send; use draft_thread_reply first.".into(),
+            ));
         }
         let req = self.gate.request(id, kind, actor, note);
-        self.ui.emit(UiEvent::ApprovalRequested { request: req.clone() });
+        self.ui.emit(UiEvent::ApprovalRequested {
+            request: req.clone(),
+        });
         Ok(req)
     }
 }

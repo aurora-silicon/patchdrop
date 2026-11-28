@@ -70,7 +70,17 @@ pub fn parse(output: &str) -> Vec<Issue> {
             j += 1;
         }
         let (title, tip, autofixable) = translate(&kind, &raw);
-        issues.push(Issue { severity, kind, raw, file, line, snippet, title, tip, autofixable });
+        issues.push(Issue {
+            severity,
+            kind,
+            raw,
+            file,
+            line,
+            snippet,
+            title,
+            tip,
+            autofixable,
+        });
         i = j;
     }
     issues
@@ -145,24 +155,42 @@ pub fn translate(kind: &str, raw: &str) -> (String, String, bool) {
         "EMAIL_SUBJECT" => ("Subject line style", "Use 'subsystem: short summary' in the imperative mood, under ~75 characters.", false),
         _ => ("Style note", "", false),
     };
-    let tip = if tip.is_empty() { format!("checkpatch says: {raw}") } else { tip.to_string() };
+    let tip = if tip.is_empty() {
+        format!("checkpatch says: {raw}")
+    } else {
+        tip.to_string()
+    };
     (t.to_string(), tip, fix)
 }
 
 /// Summary counts in plain English, e.g. "1 thing to fix, 2 suggestions".
 pub fn summary(issues: &[Issue]) -> String {
-    let errors = issues.iter().filter(|i| i.severity == Severity::Error && !i.autofixable).count();
-    let warns = issues.iter().filter(|i| i.severity != Severity::Error && !i.autofixable).count();
+    let errors = issues
+        .iter()
+        .filter(|i| i.severity == Severity::Error && !i.autofixable)
+        .count();
+    let warns = issues
+        .iter()
+        .filter(|i| i.severity != Severity::Error && !i.autofixable)
+        .count();
     match (errors, warns) {
         (0, 0) => "Looks good: no style problems found.".into(),
         (e, 0) => format!("{e} thing{} to fix before sending.", plural(e)),
         (0, w) => format!("{w} suggestion{} (optional).", plural(w)),
-        (e, w) => format!("{e} thing{} to fix, {w} suggestion{}.", plural(e), plural(w)),
+        (e, w) => format!(
+            "{e} thing{} to fix, {w} suggestion{}.",
+            plural(e),
+            plural(w)
+        ),
     }
 }
 
 fn plural(n: usize) -> &'static str {
-    if n == 1 { "" } else { "s" }
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
 }
 
 #[cfg(test)]
@@ -175,7 +203,10 @@ mod tests {
         let issues = parse(OUT);
         assert_eq!(issues.len(), 4);
         assert_eq!(issues[0].kind, "LONG_LINE");
-        assert_eq!(issues[0].file.as_deref(), Some("drivers/gpu/drm/radeon/radeon_vce.c"));
+        assert_eq!(
+            issues[0].file.as_deref(),
+            Some("drivers/gpu/drm/radeon/radeon_vce.c")
+        );
         assert_eq!(issues[0].line, Some(14));
         assert_eq!(issues[1].severity, Severity::Error);
         assert_eq!(issues[1].title, "Indentation uses spaces");

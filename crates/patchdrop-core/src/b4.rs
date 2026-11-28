@@ -41,7 +41,10 @@ fn find_python() -> Option<PathBuf> {
 }
 
 fn version_of(cmd: Cmd) -> Option<String> {
-    cmd.run().ok().filter(|o| o.ok()).map(|o| o.combined().lines().next().unwrap_or("").trim().to_string())
+    cmd.run()
+        .ok()
+        .filter(|o| o.ok())
+        .map(|o| o.combined().lines().next().unwrap_or("").trim().to_string())
 }
 
 impl B4 {
@@ -51,14 +54,22 @@ impl B4 {
         if let Ok(p) = std::env::var("PATCHDROP_B4") {
             let exe = PathBuf::from(p);
             let version = version_of(Cmd::new(&exe).arg("--version")).unwrap_or_default();
-            return Ok(B4 { exe, python: find_python().unwrap_or_default(), version });
+            return Ok(B4 {
+                exe,
+                python: find_python().unwrap_or_default(),
+                version,
+            });
         }
         let exe = venv_bin(venv, "b4");
         let python = venv_bin(venv, "python");
         if exe.is_file() {
             let version = version_of(Cmd::new(&exe).arg("--version")).unwrap_or_default();
             if version == B4_VERSION || !install {
-                return Ok(B4 { exe, python, version });
+                return Ok(B4 {
+                    exe,
+                    python,
+                    version,
+                });
             }
         }
         if !install {
@@ -69,14 +80,29 @@ impl B4 {
         }
         let sys_py = find_python().ok_or_else(|| RunError::Spawn {
             program: "python3".into(),
-            err: "Python 3 is required to run b4. Install it from python.org and restart PatchDrop.".into(),
+            err:
+                "Python 3 is required to run b4. Install it from python.org and restart PatchDrop."
+                    .into(),
         })?;
-        Cmd::new(&sys_py).args(["-m", "venv", &venv.display().to_string()]).check("Creating the patch engine environment")?;
+        Cmd::new(&sys_py)
+            .args(["-m", "venv", &venv.display().to_string()])
+            .check("Creating the patch engine environment")?;
         Cmd::new(&python)
-            .args(["-m", "pip", "install", "--disable-pip-version-check", "--quiet", &format!("b4=={B4_VERSION}")])
+            .args([
+                "-m",
+                "pip",
+                "install",
+                "--disable-pip-version-check",
+                "--quiet",
+                &format!("b4=={B4_VERSION}"),
+            ])
             .check("Installing b4")?;
         let version = version_of(Cmd::new(&exe).arg("--version")).unwrap_or_default();
-        Ok(B4 { exe, python, version })
+        Ok(B4 {
+            exe,
+            python,
+            version,
+        })
     }
 
     pub fn status(venv: &Path) -> EngineStatus {
@@ -95,14 +121,30 @@ impl B4 {
             problems.push("Perl is not installed (needed for the kernel's checkpatch and get_maintainer scripts).".into());
         }
         let ready = git.is_some() && b4.is_some() && perl.is_some();
-        EngineStatus { python, b4, git, perl, ready, problems }
+        EngineStatus {
+            python,
+            b4,
+            git,
+            perl,
+            ready,
+            problems,
+        }
     }
 
     pub fn cmd(&self, cwd: &Path, env: &BTreeMap<String, String>) -> Cmd {
-        Cmd::new(&self.exe).cwd(cwd).envs(env).env("PYTHONIOENCODING", "utf-8").env("B4_NO_COLOR", "1")
+        Cmd::new(&self.exe)
+            .cwd(cwd)
+            .envs(env)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("B4_NO_COLOR", "1")
     }
 
-    pub fn run(&self, cwd: &Path, env: &BTreeMap<String, String>, args: &[&str]) -> Result<Output, RunError> {
+    pub fn run(
+        &self,
+        cwd: &Path,
+        env: &BTreeMap<String, String>,
+        args: &[&str],
+    ) -> Result<Output, RunError> {
         self.cmd(cwd, env).args(args.iter().copied()).run()
     }
 }

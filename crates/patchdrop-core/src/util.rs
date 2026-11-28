@@ -41,8 +41,15 @@ pub fn rfc2822(ts: i64) -> String {
     let secs = ts.rem_euclid(86400);
     let (y, m, d) = civil_from_days(days);
     let wd = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][days.rem_euclid(7) as usize];
-    let mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][(m - 1) as usize];
-    format!("{wd}, {d:02} {mon} {y} {:02}:{:02}:{:02} +0000", secs / 3600, secs / 60 % 60, secs % 60)
+    let mon = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][(m - 1) as usize];
+    format!(
+        "{wd}, {d:02} {mon} {y} {:02}:{:02}:{:02} +0000",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
 }
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -63,7 +70,10 @@ mod tests {
     use super::*;
     #[test]
     fn slugs_and_dates() {
-        assert_eq!(slug("drm/amdgpu: Fix GFX7 hang!"), "drm-amdgpu-fix-gfx7-hang");
+        assert_eq!(
+            slug("drm/amdgpu: Fix GFX7 hang!"),
+            "drm-amdgpu-fix-gfx7-hang"
+        );
         assert_eq!(rfc2822(0), "Thu, 01 Jan 1970 00:00:00 +0000");
         assert_eq!(rfc2822(1795867200), "Sat, 28 Nov 2026 12:00:00 +0000");
     }

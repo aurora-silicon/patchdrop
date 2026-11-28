@@ -41,7 +41,15 @@ pub fn quote(body: &str) -> String {
     };
     body.trim_end()
         .lines()
-        .map(|l| if l.is_empty() { ">".to_string() } else if l.starts_with('>') { format!(">{l}") } else { format!("> {l}") })
+        .map(|l| {
+            if l.is_empty() {
+                ">".to_string()
+            } else if l.starts_with('>') {
+                format!(">{l}")
+            } else {
+                format!("> {l}")
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -78,21 +86,40 @@ pub fn draft_for(parent: &Message, me: &str) -> ReplyDraft {
     };
     let mut to = vec![from.clone()];
     to.retain(not_me);
-    let mut cc: Vec<String> = parent.to.iter().chain(parent.cc.iter()).filter(|a| not_me(a)).cloned().collect();
+    let mut cc: Vec<String> = parent
+        .to
+        .iter()
+        .chain(parent.cc.iter())
+        .filter(|a| not_me(a))
+        .cloned()
+        .collect();
     cc.retain(|a| !to.iter().any(|t| t.eq_ignore_ascii_case(a)));
     cc.dedup();
-    let who = if parent.from_name.is_empty() { &parent.from_email } else { &parent.from_name };
-    let body = format!("On {}, {} wrote:\n{}\n\n", parent.date, who, quote(&parent.body));
-    ReplyDraft { in_reply_to: parent.msgid.clone(), references, subject, to, cc, body }
+    let who = if parent.from_name.is_empty() {
+        &parent.from_email
+    } else {
+        &parent.from_name
+    };
+    let body = format!(
+        "On {}, {} wrote:\n{}\n\n",
+        parent.date,
+        who,
+        quote(&parent.body)
+    );
+    ReplyDraft {
+        in_reply_to: parent.msgid.clone(),
+        references,
+        subject,
+        to,
+        cc,
+        body,
+    }
 }
 
 /// Render the final RFC 822 message. `from` is the user's identity.
 pub fn render(d: &ReplyDraft, from: &str, msgid: &str, date: &str) -> String {
     let fold = |v: &[String]| v.join(",\n\t");
-    let mut h = format!(
-        "From: {from}\nTo: {}\n",
-        fold(&d.to)
-    );
+    let mut h = format!("From: {from}\nTo: {}\n", fold(&d.to));
     if !d.cc.is_empty() {
         h.push_str(&format!("Cc: {}\n", fold(&d.cc)));
     }
@@ -111,9 +138,13 @@ pub fn lint(d: &ReplyDraft) -> Vec<String> {
     let mut out = Vec::new();
     let lines: Vec<&str> = d.body.lines().collect();
     let first_quote = lines.iter().position(|l| l.starts_with('>'));
-    let last_own = lines.iter().rposition(|l| !l.trim().is_empty() && !l.starts_with('>') && !l.ends_with("wrote:"));
+    let last_own = lines
+        .iter()
+        .rposition(|l| !l.trim().is_empty() && !l.starts_with('>') && !l.ends_with("wrote:"));
     if let (Some(q), Some(o)) = (first_quote, last_own) {
-        let own_before = lines[..q].iter().any(|l| !l.trim().is_empty() && !l.ends_with("wrote:"));
+        let own_before = lines[..q]
+            .iter()
+            .any(|l| !l.trim().is_empty() && !l.ends_with("wrote:"));
         if own_before && o < q {
             out.push("Your reply is above the quoted text. Lists prefer answers written below each quoted part (interleaved).".into());
         }
@@ -173,8 +204,14 @@ mod tests {
         assert!(d.body.contains("> Why?"));
         assert!(!d.body.contains("sig"));
         let mut d2 = d.clone();
-        d2.body.push_str("Because the firmware must be loaded first.");
-        let msg = render(&d2, "Example Dev <dev@example.org>", "reply-1@example.org", "Fri, 28 Nov 2026 13:00:00 +0000");
+        d2.body
+            .push_str("Because the firmware must be loaded first.");
+        let msg = render(
+            &d2,
+            "Example Dev <dev@example.org>",
+            "reply-1@example.org",
+            "Fri, 28 Nov 2026 13:00:00 +0000",
+        );
         assert!(msg.contains("In-Reply-To: <rita-1@example.org>\n"));
         assert!(msg.contains("References: <cover@x>\n <p1@x>\n <rita-1@example.org>\n"));
         assert!(msg.contains("Content-Type: text/plain; charset=UTF-8"));

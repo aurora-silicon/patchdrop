@@ -38,7 +38,11 @@ impl MockSmtp {
                 });
             }
         });
-        Self { port, mail, connections }
+        Self {
+            port,
+            mail,
+            connections,
+        }
     }
     pub fn delivered(&self) -> Vec<Delivered> {
         self.mail.lock().unwrap().clone()
@@ -59,7 +63,13 @@ fn serve_smtp(s: TcpStream, mail: Arc<Mutex<Vec<Delivered>>>) -> std::io::Result
         if up.starts_with("EHLO") || up.starts_with("HELO") {
             w.write_all(b"250-mock\r\n250-8BITMIME\r\n250 SMTPUTF8\r\n")?;
         } else if up.starts_with("MAIL FROM:") {
-            from = line[10..].trim().trim_matches(['<', '>']).split('>').next().unwrap_or("").to_string();
+            from = line[10..]
+                .trim()
+                .trim_matches(['<', '>'])
+                .split('>')
+                .next()
+                .unwrap_or("")
+                .to_string();
             rcpt.clear();
             w.write_all(b"250 ok\r\n")?;
         } else if up.starts_with("RCPT TO:") {
@@ -76,9 +86,17 @@ fn serve_smtp(s: TcpStream, mail: Arc<Mutex<Vec<Delivered>>>) -> std::io::Result
                 if l == ".\r\n" || l == ".\n" {
                     break;
                 }
-                data.push_str(l.strip_prefix('.').filter(|_| l.starts_with("..")).unwrap_or(&l));
+                data.push_str(
+                    l.strip_prefix('.')
+                        .filter(|_| l.starts_with(".."))
+                        .unwrap_or(&l),
+                );
             }
-            mail.lock().unwrap().push(Delivered { from: from.clone(), rcpt: rcpt.clone(), data: data.replace("\r\n", "\n") });
+            mail.lock().unwrap().push(Delivered {
+                from: from.clone(),
+                rcpt: rcpt.clone(),
+                data: data.replace("\r\n", "\n"),
+            });
             w.write_all(b"250 queued\r\n")?;
         } else if up.starts_with("QUIT") {
             w.write_all(b"221 bye\r\n")?;
@@ -111,10 +129,22 @@ impl MockHttp {
                 let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
                 h.lock().unwrap().push(path.clone());
                 let key = path.split('?').next().unwrap().to_string();
-                let body = rt.lock().unwrap().get(&key).cloned().or_else(|| key.starts_with("/api/patches").then(|| "[]".to_string()));
+                let body = rt
+                    .lock()
+                    .unwrap()
+                    .get(&key)
+                    .cloned()
+                    .or_else(|| key.starts_with("/api/patches").then(|| "[]".to_string()));
                 let resp = match body {
-                    Some(b) => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", b.len(), b),
-                    None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+                    Some(b) => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        b.len(),
+                        b
+                    ),
+                    None => {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .into()
+                    }
                 };
                 let _ = s.write_all(resp.as_bytes());
             }
@@ -125,7 +155,10 @@ impl MockHttp {
         format!("http://127.0.0.1:{}", self.port)
     }
     pub fn set(&self, path: &str, body: &str) {
-        self.routes.lock().unwrap().insert(path.to_string(), body.to_string());
+        self.routes
+            .lock()
+            .unwrap()
+            .insert(path.to_string(), body.to_string());
     }
 }
 
@@ -141,7 +174,12 @@ fn sh(dir: &Path, args: &[&str]) {
         .env("GIT_COMMITTER_EMAIL", "fixture@example.org")
         .output()
         .unwrap();
-    assert!(o.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "git {:?}: {}",
+        args,
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 pub const GET_MAINTAINER_STUB: &str = r#"#!/usr/bin/env perl
@@ -165,11 +203,19 @@ pub fn kernel_tree(root: &Path) -> PathBuf {
     let t = root.join("linux");
     std::fs::create_dir_all(t.join("scripts")).unwrap();
     std::fs::create_dir_all(t.join("drivers/foo")).unwrap();
-    std::fs::write(t.join("MAINTAINERS"), "FOO DRIVER\nM:\tAlex Maintainer <alex@example.org>\nF:\tdrivers/foo/\n").unwrap();
+    std::fs::write(
+        t.join("MAINTAINERS"),
+        "FOO DRIVER\nM:\tAlex Maintainer <alex@example.org>\nF:\tdrivers/foo/\n",
+    )
+    .unwrap();
     std::fs::write(t.join("Kconfig"), "# fixture\n").unwrap();
     std::fs::write(t.join("scripts/get_maintainer.pl"), GET_MAINTAINER_STUB).unwrap();
     std::fs::write(t.join("scripts/checkpatch.pl"), CHECKPATCH_STUB).unwrap();
-    std::fs::write(t.join("drivers/foo/foo.c"), "int foo(void)\n{\n\treturn 0;\n}\n").unwrap();
+    std::fs::write(
+        t.join("drivers/foo/foo.c"),
+        "int foo(void)\n{\n\treturn 0;\n}\n",
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

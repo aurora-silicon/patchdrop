@@ -48,28 +48,45 @@ pub fn parse(output: &str) -> Vec<Recipient> {
             _ => (line, ""),
         };
         let (name, email) = match (addr.find('<'), addr.rfind('>')) {
-            (Some(a), Some(b)) if b > a => {
-                (addr[..a].trim().trim_matches('"').to_string(), addr[a + 1..b].trim().to_string())
-            }
+            (Some(a), Some(b)) if b > a => (
+                addr[..a].trim().trim_matches('"').to_string(),
+                addr[a + 1..b].trim().to_string(),
+            ),
             _ => (String::new(), addr.trim().to_string()),
         };
         let role_lc = role.to_ascii_lowercase();
         let is_list = role_lc.contains("list")
             || (name.is_empty() && (email.contains("@vger.") || email.contains("@lists.")));
-        let kind = if is_list { RecipientKind::List } else { RecipientKind::Person };
-        let field = if !is_list && (role_lc.starts_with("maintainer") || role_lc.starts_with("supporter")) {
+        let kind = if is_list {
+            RecipientKind::List
+        } else {
+            RecipientKind::Person
+        };
+        let field = if !is_list
+            && (role_lc.starts_with("maintainer") || role_lc.starts_with("supporter"))
+        {
             Field::To
         } else {
             Field::Cc
         };
         let reason = friendly_role(role);
-        if let Some(existing) = out.iter_mut().find(|r| r.email.eq_ignore_ascii_case(&email)) {
+        if let Some(existing) = out
+            .iter_mut()
+            .find(|r| r.email.eq_ignore_ascii_case(&email))
+        {
             if field == Field::To {
                 existing.field = Field::To;
             }
             continue;
         }
-        out.push(Recipient { name, email, kind, field, reason, removed: false });
+        out.push(Recipient {
+            name,
+            email,
+            kind,
+            field,
+            reason,
+            removed: false,
+        });
     }
     out
 }
@@ -79,9 +96,16 @@ fn friendly_role(role: &str) -> String {
     let Some((kind, section)) = first.split_once(':') else {
         return match first {
             "" => String::new(),
-            other => capitalise(other),
+            "blamed_fixes" => "Wrote or signed the commit this fixes".into(),
+            "commit_signer" | "authored" | "added_lines" | "removed_lines" => {
+                "Recently worked on these files".into()
+            }
+            other => capitalise(&other.replace('_', " ")),
         };
     };
+    if kind.trim() == "blamed_fixes" {
+        return "Wrote or signed the commit this fixes".into();
+    }
     let section = section.trim();
     match kind.trim() {
         "maintainer" => format!("Maintainer of {section}"),
@@ -124,12 +148,15 @@ Jane Reviewer <jane@example.org> (reviewer:DRM DRIVERS)
 amd-gfx@lists.freedesktop.org (open list:RADEON and AMDGPU DRM DRIVERS)
 dri-devel@lists.freedesktop.org (open list:DRM DRIVERS)
 linux-kernel@vger.kernel.org (open list)
+Jammy Zhou <Jammy.Zhou@amd.com> (blamed_fixes)
 ";
 
     #[test]
     fn parses_pills() {
         let r = parse(OUT);
-        assert_eq!(r.len(), 7);
+        assert_eq!(r.len(), 8);
+        assert_eq!(r[7].reason, "Wrote or signed the commit this fixes");
+        assert_eq!(r[7].field, Field::Cc);
         assert_eq!(r[0].name, "Alex Deucher");
         assert_eq!(r[0].field, Field::To);
         assert_eq!(r[0].reason, "Maintains RADEON and AMDGPU DRM DRIVERS");
@@ -137,8 +164,14 @@ linux-kernel@vger.kernel.org (open list)
         assert_eq!(r[3].field, Field::Cc);
         assert_eq!(r[4].kind, RecipientKind::List);
         assert_eq!(r[4].field, Field::Cc);
-        assert_eq!(r[4].reason, "Mailing list for RADEON and AMDGPU DRM DRIVERS");
+        assert_eq!(
+            r[4].reason,
+            "Mailing list for RADEON and AMDGPU DRM DRIVERS"
+        );
         assert_eq!(r[6].reason, "Open list");
-        assert_eq!(format_address(&r[0]), "Alex Deucher <alexander.deucher@amd.com>");
+        assert_eq!(
+            format_address(&r[0]),
+            "Alex Deucher <alexander.deucher@amd.com>"
+        );
     }
 }

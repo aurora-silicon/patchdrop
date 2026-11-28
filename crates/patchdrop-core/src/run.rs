@@ -64,7 +64,10 @@ pub fn redact(s: &str) -> String {
 
 impl Cmd {
     pub fn new(program: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), ..Default::default() }
+        Self {
+            program: program.into(),
+            ..Default::default()
+        }
     }
     pub fn arg(mut self, a: impl Into<String>) -> Self {
         self.args.push(a.into());
@@ -87,7 +90,8 @@ impl Cmd {
         self
     }
     pub fn envs(mut self, e: &BTreeMap<String, String>) -> Self {
-        self.env.extend(e.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.env
+            .extend(e.iter().map(|(k, v)| (k.clone(), v.clone())));
         self
     }
     pub fn stdin(mut self, data: impl Into<Vec<u8>>) -> Self {
@@ -97,7 +101,11 @@ impl Cmd {
 
     /// Human-readable, redacted rendering for the activity log.
     pub fn display(&self) -> String {
-        let name = self.program.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let name = self
+            .program
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
         redact(&format!("{name} {}", self.args.join(" ")))
     }
 
@@ -105,11 +113,17 @@ impl Cmd {
         let mut c = Command::new(&self.program);
         c.args(&self.args)
             .envs(&self.env)
-            .stdin(if self.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdin(if self.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // Never let a tool pop up an editor or a pager and hang the app.
-        c.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat").env("PAGER", "cat");
+        c.env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_PAGER", "cat")
+            .env("PAGER", "cat");
         if !self.env.contains_key("GIT_EDITOR") {
             c.env("GIT_EDITOR", "true");
         }
@@ -148,8 +162,15 @@ impl Cmd {
             Ok(o)
         } else {
             let detail = o.stderr.trim();
-            let detail = if detail.is_empty() { o.stdout.trim() } else { detail };
-            Err(RunError::Failed { what: what.to_string(), detail: last_lines(detail, 12) })
+            let detail = if detail.is_empty() {
+                o.stdout.trim()
+            } else {
+                detail
+            };
+            Err(RunError::Failed {
+                what: what.to_string(),
+                detail: last_lines(detail, 12),
+            })
         }
     }
 }
@@ -166,7 +187,11 @@ pub fn git(cwd: &Path) -> Cmd {
 /// Locate a program on PATH (cross-platform `which`).
 pub fn which(name: &str) -> Option<PathBuf> {
     let exts: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT").unwrap_or(".EXE;.CMD;.BAT".into()).split(';').map(|s| s.to_ascii_lowercase()).collect()
+        std::env::var("PATHEXT")
+            .unwrap_or(".EXE;.CMD;.BAT".into())
+            .split(';')
+            .map(|s| s.to_ascii_lowercase())
+            .collect()
     } else {
         vec![String::new()]
     };
@@ -189,7 +214,10 @@ mod tests {
     fn redacts() {
         register_secret("hunter2-app-password");
         assert_eq!(redact("pass=hunter2-app-password ok"), "pass=******** ok");
-        let o = Cmd::new("sh").arg("-c").arg("echo hunter2-app-password").run();
+        let o = Cmd::new("sh")
+            .arg("-c")
+            .arg("echo hunter2-app-password")
+            .run();
         if let Ok(o) = o {
             assert!(!o.stdout.contains("hunter2"));
         }

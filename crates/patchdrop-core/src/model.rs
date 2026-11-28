@@ -115,7 +115,10 @@ impl Submission {
         self.versions.iter().rev().find_map(|v| v.msgid.as_deref())
     }
     pub fn all_msgids(&self) -> Vec<String> {
-        self.versions.iter().filter_map(|v| v.msgid.clone()).collect()
+        self.versions
+            .iter()
+            .filter_map(|v| v.msgid.clone())
+            .collect()
     }
     pub fn active_recipients(&self) -> impl Iterator<Item = &Recipient> {
         self.recipients.iter().filter(|r| !r.removed)
@@ -152,7 +155,9 @@ impl From<&Submission> for SubmissionSummary {
             unread: s.unread,
             human_replies: s.human_replies,
             pending_trailers: s.pending_trailers.len(),
-            lore_url: s.current_msgid().map(|m| format!("https://lore.kernel.org/r/{m}")),
+            lore_url: s
+                .current_msgid()
+                .map(|m| format!("https://lore.kernel.org/r/{m}")),
             updated: s.updated,
         }
     }
@@ -179,7 +184,10 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
-        Ok(Self { path: path.to_path_buf(), items })
+        Ok(Self {
+            path: path.to_path_buf(),
+            items,
+        })
     }
     pub fn all(&self) -> &[Submission] {
         &self.items
@@ -205,8 +213,11 @@ impl Store {
             std::fs::create_dir_all(d)?;
         }
         let tmp = self.path.with_extension("json.tmp");
-        let data = serde_json::to_vec_pretty(&StoreFile { version: 1, submissions: self.items.clone() })
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let data = serde_json::to_vec_pretty(&StoreFile {
+            version: 1,
+            submissions: self.items.clone(),
+        })
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         crate::config::write_private(&tmp, &data)?;
         std::fs::rename(&tmp, &self.path)
     }

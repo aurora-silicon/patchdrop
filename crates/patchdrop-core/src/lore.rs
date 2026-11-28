@@ -22,7 +22,10 @@ fn agent() -> ureq::Agent {
 }
 
 fn get_bytes(url: &str) -> Result<Vec<u8>, NetError> {
-    let resp = agent().get(url).call().map_err(|e| NetError::Http(url.into(), e.to_string()))?;
+    let resp = agent()
+        .get(url)
+        .call()
+        .map_err(|e| NetError::Http(url.into(), e.to_string()))?;
     let mut buf = Vec::new();
     resp.into_reader()
         .take(64 << 20)
@@ -34,7 +37,10 @@ fn get_bytes(url: &str) -> Result<Vec<u8>, NetError> {
 fn gunzip_if_needed(buf: Vec<u8>) -> Vec<u8> {
     if buf.starts_with(&[0x1f, 0x8b]) {
         let mut out = Vec::new();
-        if flate2::read::GzDecoder::new(&buf[..]).read_to_end(&mut out).is_ok() {
+        if flate2::read::GzDecoder::new(&buf[..])
+            .read_to_end(&mut out)
+            .is_ok()
+        {
             return out;
         }
     }
@@ -47,7 +53,26 @@ pub fn encode_msgid(id: &str) -> String {
     let mut s = String::new();
     for b in id.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'@' | b'+' | b'=' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b',' | b';' | b':' => s.push(b as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'.'
+            | b'_'
+            | b'~'
+            | b'@'
+            | b'+'
+            | b'='
+            | b'!'
+            | b'$'
+            | b'&'
+            | b'\''
+            | b'('
+            | b')'
+            | b'*'
+            | b','
+            | b';'
+            | b':' => s.push(b as char),
             _ => s.push_str(&format!("%{b:02X}")),
         }
     }
@@ -61,16 +86,26 @@ pub struct LoreClient {
 
 impl Default for LoreClient {
     fn default() -> Self {
-        Self { base: "https://lore.kernel.org".into() }
+        Self {
+            base: "https://lore.kernel.org".into(),
+        }
     }
 }
 
 impl LoreClient {
     pub fn thread_url(&self, msgid: &str) -> String {
-        format!("{}/all/{}/t.mbox.gz", self.base.trim_end_matches('/'), encode_msgid(msgid))
+        format!(
+            "{}/all/{}/t.mbox.gz",
+            self.base.trim_end_matches('/'),
+            encode_msgid(msgid)
+        )
     }
     pub fn web_url(&self, msgid: &str) -> String {
-        format!("{}/all/{}/", self.base.trim_end_matches('/'), encode_msgid(msgid))
+        format!(
+            "{}/all/{}/",
+            self.base.trim_end_matches('/'),
+            encode_msgid(msgid)
+        )
     }
     pub fn fetch_thread(&self, msgid: &str) -> Result<Vec<Message>, NetError> {
         let url = self.thread_url(msgid);
@@ -100,17 +135,25 @@ pub struct PatchworkState {
 
 impl PatchworkClient {
     pub fn kernel_org() -> Self {
-        Self { base: "https://patchwork.kernel.org".into() }
+        Self {
+            base: "https://patchwork.kernel.org".into(),
+        }
     }
     pub fn freedesktop() -> Self {
-        Self { base: "https://patchwork.freedesktop.org".into() }
+        Self {
+            base: "https://patchwork.freedesktop.org".into(),
+        }
     }
     pub fn lookup(&self, msgid: &str) -> Result<Option<PatchworkState>, NetError> {
         let id = msgid.trim().trim_start_matches('<').trim_end_matches('>');
-        let url = format!("{}/api/patches/?msgid={}", self.base.trim_end_matches('/'), encode_msgid(id));
+        let url = format!(
+            "{}/api/patches/?msgid={}",
+            self.base.trim_end_matches('/'),
+            encode_msgid(id)
+        );
         let buf = get_bytes(&url)?;
-        let v: serde_json::Value =
-            serde_json::from_slice(&buf).map_err(|e| NetError::Decode(url.clone(), e.to_string()))?;
+        let v: serde_json::Value = serde_json::from_slice(&buf)
+            .map_err(|e| NetError::Decode(url.clone(), e.to_string()))?;
         let first = v.as_array().and_then(|a| a.first()).cloned();
         Ok(first.map(|p| PatchworkState {
             instance: self.base.clone(),
@@ -138,7 +181,10 @@ pub fn status_from_patchwork(state: &str) -> Option<Status> {
 /// Patchwork wins over heuristics, otherwise the furthest stage seen wins.
 pub fn merge_status(thread: Status, pw: Option<Status>) -> Status {
     match pw {
-        Some(s @ (Status::Applied | Status::ChangesRequested | Status::Superseded | Status::Rejected)) => s,
+        Some(
+            s
+            @ (Status::Applied | Status::ChangesRequested | Status::Superseded | Status::Rejected),
+        ) => s,
         Some(s) => s.max(thread),
         None => thread,
     }
@@ -151,13 +197,25 @@ mod tests {
     #[test]
     fn urls() {
         let l = LoreClient::default();
-        assert_eq!(l.thread_url("<a/b@x>"), "https://lore.kernel.org/all/a%2Fb@x/t.mbox.gz");
+        assert_eq!(
+            l.thread_url("<a/b@x>"),
+            "https://lore.kernel.org/all/a%2Fb@x/t.mbox.gz"
+        );
     }
 
     #[test]
     fn status_merge() {
-        assert_eq!(merge_status(Status::Acked, status_from_patchwork("new")), Status::Acked);
-        assert_eq!(merge_status(Status::Acked, status_from_patchwork("accepted")), Status::Applied);
-        assert_eq!(merge_status(Status::Sent, status_from_patchwork("under-review")), Status::UnderReview);
+        assert_eq!(
+            merge_status(Status::Acked, status_from_patchwork("new")),
+            Status::Acked
+        );
+        assert_eq!(
+            merge_status(Status::Acked, status_from_patchwork("accepted")),
+            Status::Applied
+        );
+        assert_eq!(
+            merge_status(Status::Sent, status_from_patchwork("under-review")),
+            Status::UnderReview
+        );
     }
 }

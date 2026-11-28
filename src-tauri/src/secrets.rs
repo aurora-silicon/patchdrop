@@ -11,7 +11,15 @@ fn file_dir() -> Option<std::path::PathBuf> {
 }
 
 fn file_name(key: &str) -> String {
-    key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect()
+    key.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 pub fn get(key: &str) -> Option<String> {
@@ -29,7 +37,8 @@ pub fn set(key: &str, value: &str) -> Result<(), String> {
     patchdrop_core::run::register_secret(value);
     if let Some(d) = file_dir() {
         std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-        return patchdrop_core::config::write_private(&d.join(file_name(key)), value.as_bytes()).map_err(|e| e.to_string());
+        return patchdrop_core::config::write_private(&d.join(file_name(key)), value.as_bytes())
+            .map_err(|e| e.to_string());
     }
     keyring::Entry::new(SERVICE, key)
         .and_then(|e| e.set_password(value))

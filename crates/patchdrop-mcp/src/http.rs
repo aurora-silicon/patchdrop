@@ -43,13 +43,26 @@ fn token() -> String {
 /// Start serving `mcp` on 127.0.0.1:`port` (0 = any free port).
 pub fn serve(mcp: Arc<McpServer>, data_dir: &Path, port: u16) -> std::io::Result<HttpHandle> {
     let server = Arc::new(
-        tiny_http::Server::http(("127.0.0.1", port)).map_err(|e| std::io::Error::other(e.to_string()))?,
+        tiny_http::Server::http(("127.0.0.1", port))
+            .map_err(|e| std::io::Error::other(e.to_string()))?,
     );
-    let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(port);
-    let discovery = Discovery { url: format!("http://127.0.0.1:{port}/mcp"), port, token: token(), pid: std::process::id() };
+    let port = server
+        .server_addr()
+        .to_ip()
+        .map(|a| a.port())
+        .unwrap_or(port);
+    let discovery = Discovery {
+        url: format!("http://127.0.0.1:{port}/mcp"),
+        port,
+        token: token(),
+        pid: std::process::id(),
+    };
     let path = discovery_path(data_dir);
     std::fs::create_dir_all(data_dir)?;
-    patchdrop_core::config::write_private(&path, serde_json::to_string_pretty(&discovery).unwrap().as_bytes())?;
+    patchdrop_core::config::write_private(
+        &path,
+        serde_json::to_string_pretty(&discovery).unwrap().as_bytes(),
+    )?;
     let expected = format!("Bearer {}", discovery.token);
     let srv = server.clone();
     std::thread::Builder::new().name("patchdrop-mcp-http".into()).spawn(move || {
@@ -105,5 +118,9 @@ pub fn serve(mcp: Arc<McpServer>, data_dir: &Path, port: u16) -> std::io::Result
             }
         }
     })?;
-    Ok(HttpHandle { discovery, server, path })
+    Ok(HttpHandle {
+        discovery,
+        server,
+        path,
+    })
 }

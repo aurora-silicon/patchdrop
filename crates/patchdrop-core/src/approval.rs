@@ -65,7 +65,13 @@ impl ApprovalGate {
     }
 
     /// Queue a request for the human. Never sends anything.
-    pub fn request(&self, submission_id: &str, kind: SendKind, origin: &str, note: &str) -> ApprovalRequest {
+    pub fn request(
+        &self,
+        submission_id: &str,
+        kind: SendKind,
+        origin: &str,
+        note: &str,
+    ) -> ApprovalRequest {
         let req = ApprovalRequest {
             id: format!("appr-{}", crate::util::random_id(12)),
             submission_id: submission_id.to_string(),
@@ -82,17 +88,31 @@ impl ApprovalGate {
     }
 
     pub fn get(&self, id: &str) -> Option<ApprovalRequest> {
-        self.pending.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()
     }
 
     pub fn pending(&self) -> Vec<ApprovalRequest> {
-        let mut v: Vec<_> = self.pending.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        let mut v: Vec<_> = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect();
         v.sort_by_key(|r| r.created);
         v
     }
 
     pub fn cancel(&self, id: &str) -> bool {
-        self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(id).is_some()
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
+            .is_some()
     }
 
     /// Called ONLY by the desktop app when the human clicks the modal's Send button.
@@ -106,9 +126,14 @@ impl ApprovalGate {
             .remove(id)
             .ok_or_else(|| "This send request has already been used or cancelled.".to_string())?;
         if crate::util::now() - req.created > APPROVAL_TTL_SECS {
-            return Err("This send request expired. Review the series again and click Send.".into());
+            return Err(
+                "This send request expired. Review the series again and click Send.".into(),
+            );
         }
-        Ok(HumanApproval { request: req, _seal: () })
+        Ok(HumanApproval {
+            request: req,
+            _seal: (),
+        })
     }
 }
 

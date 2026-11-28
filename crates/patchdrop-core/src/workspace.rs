@@ -109,7 +109,12 @@ pub fn read_inputs(paths: &[PathBuf]) -> Result<(Vec<String>, Option<String>, Ve
         if p.is_dir() {
             let mut v: Vec<PathBuf> = std::fs::read_dir(p)?
                 .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|f| matches!(f.extension().and_then(|e| e.to_str()), Some("patch" | "diff" | "mbox" | "eml")))
+                .filter(|f| {
+                    matches!(
+                        f.extension().and_then(|e| e.to_str()),
+                        Some("patch" | "diff" | "mbox" | "eml")
+                    )
+                })
                 .collect();
             v.sort();
             files.extend(v);
@@ -136,14 +141,20 @@ pub fn read_inputs(paths: &[PathBuf]) -> Result<(Vec<String>, Option<String>, Ve
                 }
             }
             let is_cover = patch::parse_patch(&fixed)
-                .map(|p| p.prefix.index == Some(0) || (p.diff.is_empty() && p.subject.contains("*** SUBJECT HERE ***")))
+                .map(|p| {
+                    p.prefix.index == Some(0)
+                        || (p.diff.is_empty() && p.subject.contains("*** SUBJECT HERE ***"))
+                })
                 .unwrap_or(false);
             if is_cover {
                 cover = Some(fixed);
             } else if patch::parse_patch(&fixed).is_some_and(|p| !p.diff.is_empty()) {
                 texts.push(fixed);
             } else {
-                return invalid(format!("{} doesn't look like a patch made with 'git format-patch'.", f.display()));
+                return invalid(format!(
+                    "{} doesn't look like a patch made with 'git format-patch'.",
+                    f.display()
+                ));
             }
         }
     }
@@ -174,7 +185,11 @@ pub fn email_of(addr: &str) -> String {
 
 impl Workspace {
     pub fn new(paths: Paths, identity: Identity) -> Self {
-        Self { paths, identity, b4: None }
+        Self {
+            paths,
+            identity,
+            b4: None,
+        }
     }
 
     /// Environment for git/b4 with the private (secret-free) gitconfig.
@@ -191,11 +206,15 @@ impl Workspace {
     }
 
     fn b4(&self) -> Result<&B4> {
-        self.b4.as_ref().ok_or_else(|| CoreError::Invalid("The patch engine (b4) is still being set up.".into()))
+        self.b4.as_ref().ok_or_else(|| {
+            CoreError::Invalid("The patch engine (b4) is still being set up.".into())
+        })
     }
 
     fn check_tree(tree: &Path) -> Result<()> {
-        if !tree.join("scripts").join("get_maintainer.pl").is_file() || !tree.join("MAINTAINERS").is_file() {
+        if !tree.join("scripts").join("get_maintainer.pl").is_file()
+            || !tree.join("MAINTAINERS").is_file()
+        {
             return invalid(format!(
                 "{} doesn't look like a Linux kernel source folder (no MAINTAINERS file). Choose the folder you cloned the kernel into.",
                 tree.display()
@@ -204,20 +223,37 @@ impl Workspace {
         Ok(())
     }
 
-    fn resolve_base(&self, tree: &Path, branch: &str, env: &BTreeMap<String, String>) -> Result<String> {
-        for cand in [format!("{branch}@{{upstream}}"), "origin/HEAD".into(), "origin/master".into(), "origin/main".into()] {
-            let o = git(tree).envs(env).args(["merge-base", branch, &cand]).run()?;
+    fn resolve_base(
+        &self,
+        tree: &Path,
+        branch: &str,
+        env: &BTreeMap<String, String>,
+    ) -> Result<String> {
+        for cand in [
+            format!("{branch}@{{upstream}}"),
+            "origin/HEAD".into(),
+            "origin/master".into(),
+            "origin/main".into(),
+        ] {
+            let o = git(tree)
+                .envs(env)
+                .args(["merge-base", branch, &cand])
+                .run()?;
             if o.ok() {
                 return Ok(o.stdout.trim().to_string());
             }
         }
-        invalid(format!("Couldn't tell where '{branch}' starts. Choose the branch or commit it was based on."))
+        invalid(format!(
+            "Couldn't tell where '{branch}' starts. Choose the branch or commit it was based on."
+        ))
     }
 
     /// Stage patches or a branch as a new submission.
     pub fn stage(&self, req: &StageRequest) -> Result<Submission> {
         let tree = req.kernel_tree.clone().ok_or_else(|| {
-            CoreError::Invalid("Choose your kernel source folder first (Settings → Kernel tree).".into())
+            CoreError::Invalid(
+                "Choose your kernel source folder first (Settings → Kernel tree).".into(),
+            )
         })?;
         Self::check_tree(&tree)?;
         let env = self.env(false)?;
@@ -229,13 +265,27 @@ impl Workspace {
                 };
                 let o = git(&tree)
                     .envs(&env)
-                    .args(["format-patch", "--stdout", "--no-signature", &format!("{base}..{branch}")])
+                    .args([
+                        "format-patch",
+                        "--stdout",
+                        "--no-signature",
+                        &format!("{base}..{branch}"),
+                    ])
                     .check("Reading the branch")?;
                 if o.stdout.trim().is_empty() {
                     return invalid(format!("'{branch}' has no commits on top of its base."));
                 }
                 let texts = patch::split_mbox(&o.stdout);
-                (texts, None, vec![], Source::Branch { repo: tree.clone(), branch: branch.clone() }, base)
+                (
+                    texts,
+                    None,
+                    vec![],
+                    Source::Branch {
+                        repo: tree.clone(),
+                        branch: branch.clone(),
+                    },
+                    base,
+                )
             }
             None => {
                 let (texts, cover, fixes) = read_inputs(&req.paths)?;
@@ -243,28 +293,54 @@ impl Workspace {
                 let base = match &req.base {
                     Some(b) => b.clone(),
                     None => {
-                        let from_patch = parsed.iter().find_map(|p| p.base_commit.clone()).filter(|b| {
-                            git(&tree).envs(&env).args(["cat-file", "-e", &format!("{b}^{{commit}}")]).run().is_ok_and(|o| o.ok())
-                        });
+                        let from_cover = cover
+                            .as_deref()
+                            .and_then(patch::parse_patch)
+                            .and_then(|c| c.base_commit);
+                        let from_patch = parsed
+                            .iter()
+                            .find_map(|p| p.base_commit.clone())
+                            .or(from_cover)
+                            .filter(|b| {
+                                git(&tree)
+                                    .envs(&env)
+                                    .args(["cat-file", "-e", &format!("{b}^{{commit}}")])
+                                    .run()
+                                    .is_ok_and(|o| o.ok())
+                            });
                         match from_patch {
                             Some(b) => b,
-                            None => git(&tree).envs(&env).args(["rev-parse", "HEAD"]).check("Reading the kernel tree")?.stdout.trim().to_string(),
+                            None => git(&tree)
+                                .envs(&env)
+                                .args(["rev-parse", "HEAD"])
+                                .check("Reading the kernel tree")?
+                                .stdout
+                                .trim()
+                                .to_string(),
                         }
                     }
                 };
-                (texts, cover, fixes, Source::Files { paths: req.paths.clone() }, base)
+                (
+                    texts,
+                    cover,
+                    fixes,
+                    Source::Files {
+                        paths: req.paths.clone(),
+                    },
+                    base,
+                )
             }
         };
         let parsed = parse_series(&texts);
-        let first = parsed.first().ok_or_else(|| CoreError::Invalid("No patches found.".into()))?;
+        let first = parsed
+            .first()
+            .ok_or_else(|| CoreError::Invalid("No patches found.".into()))?;
         let id = format!("{}-{}", slug(&first.title), random_id(5));
         let branch = format!("patchdrop/{id}");
         let wt = self.paths.worktrees().join(&id);
         std::fs::create_dir_all(self.paths.worktrees())?;
-        git(&tree)
-            .envs(&env)
-            .args(["worktree", "add", "--quiet", "-b", &branch, &wt.display().to_string(), &base])
-            .check("Preparing a private copy of your kernel tree")?;
+        let touched: Vec<String> = parsed.iter().flat_map(|p| p.files.clone()).collect();
+        self.create_sparse_worktree(&tree, &wt, &branch, &base, &touched, &env)?;
         let mut sub = Submission {
             id: id.clone(),
             title: first.title.clone(),
@@ -282,7 +358,10 @@ impl Workspace {
             cover: CoverLetter::default(),
             testing: String::new(),
             recipients: vec![],
-            preflight: Some(Preflight { autofixes, ..Default::default() }),
+            preflight: Some(Preflight {
+                autofixes,
+                ..Default::default()
+            }),
             versions: vec![],
             pending_trailers: vec![],
             ci: vec![],
@@ -304,7 +383,13 @@ impl Workspace {
                 sub.cover.subject = c.title;
             }
             if !c.message.contains("*** BLURB HERE ***") {
-                sub.cover.body = c.message.split("\n\n---").next().unwrap_or("").trim().to_string();
+                sub.cover.body = c
+                    .message
+                    .split("\n\n---")
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
             }
         }
         if sub.cover.subject.is_empty() && parsed.len() > 1 {
@@ -319,8 +404,92 @@ impl Workspace {
         Ok(sub)
     }
 
+    /// A private worktree with only what PatchDrop needs checked out: the kernel's
+    /// scripts, MAINTAINERS and the directories the patches touch. A full kernel
+    /// checkout is ~1.5 GB; this is usually a few MB and takes a second.
+    fn create_sparse_worktree(
+        &self,
+        tree: &Path,
+        wt: &Path,
+        branch: &str,
+        base: &str,
+        touched: &[String],
+        env: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        git(tree)
+            .envs(env)
+            .args([
+                "worktree",
+                "add",
+                "--quiet",
+                "--no-checkout",
+                "-b",
+                branch,
+                &wt.display().to_string(),
+                base,
+            ])
+            .check("Preparing a private copy of your kernel tree")?;
+        let sparse = git(wt)
+            .envs(env)
+            .args(["sparse-checkout", "set", "--cone"])
+            .args(sparse_dirs(touched))
+            .run()?;
+        let co = git(wt)
+            .envs(env)
+            .args(["checkout", "--quiet", branch])
+            .run()?;
+        if !sparse.ok() || !co.ok() {
+            // Old git or odd setup: fall back to a full checkout.
+            let _ = git(wt).envs(env).args(["sparse-checkout", "disable"]).run();
+            git(wt)
+                .envs(env)
+                .args(["checkout", "--quiet", branch])
+                .check("Checking out your kernel tree")?;
+        }
+        // get_maintainer.pl/checkpatch.pl check these exist to recognise a kernel tree.
+        for d in [
+            "arch",
+            "include",
+            "drivers",
+            "fs",
+            "init",
+            "ipc",
+            "kernel",
+            "lib",
+            "Documentation",
+        ] {
+            let _ = std::fs::create_dir_all(wt.join(d));
+        }
+        Ok(())
+    }
+
+    fn widen_sparse(
+        &self,
+        wt: &Path,
+        touched: &[String],
+        env: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        let on = git(wt)
+            .envs(env)
+            .args(["config", "--bool", "core.sparseCheckout"])
+            .run()?;
+        if on.stdout.trim() == "true" {
+            git(wt)
+                .envs(env)
+                .args(["sparse-checkout", "add"])
+                .args(sparse_dirs(touched))
+                .check("Adding files to the private copy")?;
+        }
+        Ok(())
+    }
+
     /// `git am` the given texts onto the submission's base, adding trailers.
-    fn apply_texts(&self, sub: &Submission, texts: &[String], add: &[(Option<u32>, Option<String>, Trailer)]) -> Result<()> {
+    fn apply_texts(
+        &self,
+        sub: &Submission,
+        texts: &[String],
+        add: &[(Option<u32>, Option<String>, Trailer)],
+    ) -> Result<()> {
         let env = self.env(false)?;
         let parsed = parse_series(texts);
         let mut mbox = String::new();
@@ -335,11 +504,18 @@ impl Workspace {
                 })
                 .map(|(_, _, t)| t.clone())
                 .collect();
-            let mut pre = SubjectPrefix { version: 1, ..Default::default() };
+            let mut pre = SubjectPrefix {
+                version: 1,
+                ..Default::default()
+            };
             pre.extra = p.prefix.extra.clone();
             mbox.push_str(&p.render(&pre, &extra));
         }
-        let o = git(&sub.worktree).envs(&env).args(["am", "--3way", "--keep-cr", "--quiet"]).stdin(mbox).run()?;
+        let o = git(&sub.worktree)
+            .envs(&env)
+            .args(["am", "--3way", "--keep-cr", "--quiet"])
+            .stdin(mbox)
+            .run()?;
         if !o.ok() {
             let _ = git(&sub.worktree).envs(&env).args(["am", "--abort"]).run();
             return invalid(format!(
@@ -353,9 +529,17 @@ impl Workspace {
 
     fn enroll(&self, sub: &Submission) -> Result<()> {
         let env = self.env(false)?;
+        // Enroll against a branch name: with a bare commit b4 scans every branch
+        // (`git branch --contains --all`), which is slow on big repos and fails
+        // when several branches contain the base.
+        let base_branch = format!("{}-base", sub.branch);
+        git(&sub.worktree)
+            .envs(&env)
+            .args(["branch", "--force", &base_branch, &sub.base])
+            .check("Marking the base")?;
         self.b4()?
             .cmd(&sub.worktree, &env)
-            .args(["prep", "-e", &sub.base])
+            .args(["prep", "-e", &base_branch])
             .check("Setting up the series")?;
         if sub.version > 1 {
             self.b4()?
@@ -371,10 +555,19 @@ impl Workspace {
         let env = self.env(false)?;
         let o = git(&sub.worktree)
             .envs(&env)
-            .args(["format-patch", "--stdout", "--no-signature", &format!("{}..HEAD", sub.base)])
+            .args([
+                "format-patch",
+                "--stdout",
+                "--no-signature",
+                &format!("{}..HEAD", sub.base),
+            ])
             .check("Reading the series")?;
         let parsed = parse_series(&patch::split_mbox(&o.stdout));
-        sub.patches = parsed.iter().enumerate().map(|(i, p)| summarize(p, i as u32 + 1)).collect();
+        sub.patches = parsed
+            .iter()
+            .enumerate()
+            .map(|(i, p)| summarize(p, i as u32 + 1))
+            .collect();
         if let Some(p) = sub.patches.first() {
             if sub.patches.len() == 1 || sub.title.is_empty() {
                 sub.title = p.title.clone();
@@ -386,11 +579,15 @@ impl Workspace {
 
     /// The cover letter text b4 stores (subject line, body, To/Cc trailers).
     pub fn cover_text(sub: &Submission) -> String {
-        let subject = if sub.cover.subject.trim().is_empty() || sub.cover.subject.trim().ends_with(':') {
-            sub.patches.first().map(|p| p.title.clone()).unwrap_or_default()
-        } else {
-            sub.cover.subject.trim().to_string()
-        };
+        let subject =
+            if sub.cover.subject.trim().is_empty() || sub.cover.subject.trim().ends_with(':') {
+                sub.patches
+                    .first()
+                    .map(|p| p.title.clone())
+                    .unwrap_or_default()
+            } else {
+                sub.cover.subject.trim().to_string()
+            };
         let mut body = crate::reply::wrap(sub.cover.body.trim(), 75);
         if !sub.changelog.trim().is_empty() {
             if !body.is_empty() {
@@ -421,11 +618,19 @@ impl Workspace {
         let env = self.env(false)?;
         git(&sub.worktree)
             .envs(&env)
-            .args(["config", &format!("branch.{}.description", sub.branch), &Self::cover_text(sub)])
+            .args([
+                "config",
+                &format!("branch.{}.description", sub.branch),
+                &Self::cover_text(sub),
+            ])
             .check("Saving the cover letter")?;
         // "RFC PATCH" (with PATCH listed) makes b4 emit the conventional [RFC PATCH]
         // instead of [PATCH RFC].
-        let prefixes: &[&str] = if sub.mode == Mode::Rfc { &["RFC", "PATCH"] } else { &[""] };
+        let prefixes: &[&str] = if sub.mode == Mode::Rfc {
+            &["RFC", "PATCH"]
+        } else {
+            &[""]
+        };
         self.b4()?
             .cmd(&sub.worktree, &env)
             .args(["prep", "--set-prefixes"])
@@ -441,7 +646,8 @@ impl Workspace {
             .envs(&env)
             .args(["config", &format!("branch.{}.b4-tracking", sub.branch)])
             .check("Reading series state")?;
-        serde_json::from_str(o.stdout.trim()).map_err(|e| CoreError::Invalid(format!("bad b4 tracking data: {e}")))
+        serde_json::from_str(o.stdout.trim())
+            .map_err(|e| CoreError::Invalid(format!("bad b4 tracking data: {e}")))
     }
 
     /// Run checkpatch + get_maintainer and decide whether the series can be sent.
@@ -452,16 +658,29 @@ impl Workspace {
         let _guard = RemoveDir(dir.clone());
         git(&sub.worktree)
             .envs(&env)
-            .args(["format-patch", "--quiet", "-o", &dir.display().to_string(), &format!("{}..HEAD", sub.base)])
+            .args([
+                "format-patch",
+                "--quiet",
+                "-o",
+                &dir.display().to_string(),
+                &format!("{}..HEAD", sub.base),
+            ])
             .check("Exporting patches for checks")?;
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
         files.sort();
         let mut issues = Vec::new();
         for f in &files {
             let o = Cmd::new("perl")
                 .cwd(&sub.worktree)
                 .envs(&env)
-                .args(["scripts/checkpatch.pl", "--show-types", "--no-color", "--no-summary"])
+                .args([
+                    "scripts/checkpatch.pl",
+                    "--show-types",
+                    "--no-color",
+                    "--no-summary",
+                ])
                 .arg(f.display().to_string())
                 .run()?;
             let mut found = checkpatch::parse(&o.stdout);
@@ -473,7 +692,10 @@ impl Workspace {
             }
             issues.extend(found);
         }
-        let mut gm = Cmd::new("perl").cwd(&sub.worktree).envs(&env).arg("scripts/get_maintainer.pl");
+        let mut gm = Cmd::new("perl")
+            .cwd(&sub.worktree)
+            .envs(&env)
+            .arg("scripts/get_maintainer.pl");
         gm = gm.args(maintainers::GET_MAINTAINER_ARGS.iter().copied());
         for f in &files {
             gm = gm.arg(f.display().to_string());
@@ -499,18 +721,39 @@ impl Workspace {
         if sub.active_recipients().count() == 0 {
             blockers.push("No recipients: add at least one maintainer or list.".into());
         }
-        if sub.patches.len() > 1 && (sub.cover.subject.trim().is_empty() || sub.cover.subject.trim().ends_with(':') || sub.cover.body.trim().is_empty()) {
+        if sub.patches.len() > 1
+            && (sub.cover.subject.trim().is_empty()
+                || sub.cover.subject.trim().ends_with(':')
+                || sub.cover.body.trim().is_empty())
+        {
             blockers.push("A series of several patches needs a cover letter: give it a title and a short explanation.".into());
         }
         // checkpatch flags our own signoff check; don't double-report.
-        issues.retain(|i| !(i.kind == "MISSING_SIGN_OFF" && blockers.iter().any(|b| b.contains("sign-off"))));
-        let autofixes = sub.preflight.as_ref().map(|p| p.autofixes.clone()).unwrap_or_default();
+        issues.retain(|i| {
+            !(i.kind == "MISSING_SIGN_OFF" && blockers.iter().any(|b| b.contains("sign-off")))
+        });
+        let autofixes = sub
+            .preflight
+            .as_ref()
+            .map(|p| p.autofixes.clone())
+            .unwrap_or_default();
         let summary = if blockers.is_empty() {
             checkpatch::summary(&issues)
         } else {
-            format!("{} thing{} to sort out before sending.", blockers.len(), if blockers.len() == 1 { "" } else { "s" })
+            format!(
+                "{} thing{} to sort out before sending.",
+                blockers.len(),
+                if blockers.len() == 1 { "" } else { "s" }
+            )
         };
-        sub.preflight = Some(Preflight { ok: blockers.is_empty(), summary, issues, blockers, autofixes, ran_at: now() });
+        sub.preflight = Some(Preflight {
+            ok: blockers.is_empty(),
+            summary,
+            issues,
+            blockers,
+            autofixes,
+            ran_at: now(),
+        });
         sub.updated = now();
         Ok(())
     }
@@ -531,23 +774,37 @@ impl Workspace {
         let dir = self.paths.run().join(format!("render-{}", random_id(6)));
         let _guard = RemoveDir(dir.clone());
         self.write_cover(sub)?;
-        let mut cmd = self.b4()?.cmd(&sub.worktree, &env).args(["send", "--no-sign", "-o", &dir.display().to_string()]);
+        let mut cmd = self.b4()?.cmd(&sub.worktree, &env).args([
+            "send",
+            "--no-sign",
+            "-o",
+            &dir.display().to_string(),
+        ]);
         if sub.patches.len() == 1 && !sub.cover.body.trim().is_empty() && sub.mode == Mode::Rfc {
             cmd = cmd.arg("--force-cover-letter");
         }
         cmd.check("Preparing the emails")?;
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
         files.sort();
         let mut out = Vec::new();
         for f in files {
             let raw = std::fs::read_to_string(&f)?;
-            let Ok(m) = mailparse::parse_mail(raw.as_bytes()) else { continue };
+            let Ok(m) = mailparse::parse_mail(raw.as_bytes()) else {
+                continue;
+            };
             use mailparse::MailHeaderMap;
             let list = |h: &str| -> Vec<String> {
                 m.headers
                     .get_all_values(h)
                     .iter()
-                    .flat_map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>())
+                    .flat_map(|v| {
+                        v.split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                    })
                     .collect()
             };
             out.push(Rendered {
@@ -566,15 +823,31 @@ impl Workspace {
 
     /// Replace the series with a new version: bump `vN`, fold in harvested
     /// approval tags, and compute the range-diff against the previous version.
-    pub fn reroll(&self, sub: &mut Submission, paths: &[PathBuf], branch: Option<&str>, changelog: &str) -> Result<()> {
+    pub fn reroll(
+        &self,
+        sub: &mut Submission,
+        paths: &[PathBuf],
+        branch: Option<&str>,
+        changelog: &str,
+    ) -> Result<()> {
         let env = self.env(false)?;
-        let old_tip = git(&sub.worktree).envs(&env).args(["rev-parse", "HEAD"]).check("Reading the series")?.stdout.trim().to_string();
+        let old_tip = git(&sub.worktree)
+            .envs(&env)
+            .args(["rev-parse", "HEAD"])
+            .check("Reading the series")?
+            .stdout
+            .trim()
+            .to_string();
         let old_base = sub.base.clone();
         let old_version = sub.version;
         // Remember the old version for range-diff.
         git(&sub.worktree)
             .envs(&env)
-            .args(["update-ref", &format!("refs/patchdrop/{}/v{}", sub.id, old_version), &old_tip])
+            .args([
+                "update-ref",
+                &format!("refs/patchdrop/{}/v{}", sub.id, old_version),
+                &old_tip,
+            ])
             .check("Saving the previous version")?;
         match sub.versions.iter_mut().find(|v| v.version == old_version) {
             Some(v) => {
@@ -596,29 +869,70 @@ impl Workspace {
                     Source::Branch { repo, .. } => repo.clone(),
                     Source::Files { .. } => sub.kernel_tree.clone(),
                 };
-                let base = self.resolve_base(&repo, b, &env).unwrap_or(sub.base.clone());
+                let base = self
+                    .resolve_base(&repo, b, &env)
+                    .unwrap_or(sub.base.clone());
                 sub.base = base.clone();
-                let o = git(&repo).envs(&env).args(["format-patch", "--stdout", "--no-signature", &format!("{base}..{b}")]).check("Reading the updated branch")?;
+                let o = git(&repo)
+                    .envs(&env)
+                    .args([
+                        "format-patch",
+                        "--stdout",
+                        "--no-signature",
+                        &format!("{base}..{b}"),
+                    ])
+                    .check("Reading the updated branch")?;
                 patch::split_mbox(&o.stdout)
             }
             None if !paths.is_empty() => read_inputs(paths)?.0,
             None => {
                 // No new code: re-send the current commits with the collected tags.
-                let o = git(&sub.worktree).envs(&env).args(["format-patch", "--stdout", "--no-signature", &format!("{}..HEAD", sub.base)]).check("Reading the series")?;
+                let o = git(&sub.worktree)
+                    .envs(&env)
+                    .args([
+                        "format-patch",
+                        "--stdout",
+                        "--no-signature",
+                        &format!("{}..HEAD", sub.base),
+                    ])
+                    .check("Reading the series")?;
                 patch::split_mbox(&o.stdout)
             }
         };
-        if !sub.base.is_empty() && sub.base != old_base {
-            // Rebased onto a new base: move the worktree there too.
-        }
         let add: Vec<(Option<u32>, Option<String>, Trailer)> = sub
             .pending_trailers
             .iter()
-            .map(|h| (h.patch_index, h.patch_index.map(|_| h.patch_title.clone()), h.trailer.clone()))
+            .map(|h| {
+                (
+                    h.patch_index,
+                    h.patch_index.map(|_| h.patch_title.clone()),
+                    h.trailer.clone(),
+                )
+            })
             .collect();
-        git(&sub.worktree).envs(&env).args(["reset", "--quiet", "--hard", &sub.base]).check("Preparing the new version")?;
+        git(&sub.worktree)
+            .envs(&env)
+            .args([
+                "branch",
+                "--force",
+                &format!("{}-base", sub.branch),
+                &sub.base,
+            ])
+            .check("Marking the base")?;
+        git(&sub.worktree)
+            .envs(&env)
+            .args(["reset", "--quiet", "--hard", &sub.base])
+            .check("Preparing the new version")?;
+        let touched: Vec<String> = parse_series(&texts)
+            .iter()
+            .flat_map(|p| p.files.clone())
+            .collect();
+        self.widen_sparse(&sub.worktree, &touched, &env)?;
         if let Err(e) = self.apply_texts(sub, &texts, &add) {
-            let _ = git(&sub.worktree).envs(&env).args(["reset", "--quiet", "--hard", &old_tip]).run();
+            let _ = git(&sub.worktree)
+                .envs(&env)
+                .args(["reset", "--quiet", "--hard", &old_tip])
+                .run();
             sub.base = old_base;
             return Err(e);
         }
@@ -629,16 +943,30 @@ impl Workspace {
             .as_ref()
             .and_then(|t| t["series"]["history"].get(format!("v{old_version}")))
             .is_some();
-        let b4_rev = tracked.as_ref().and_then(|t| t["series"]["revision"].as_u64()).unwrap_or(1) as u32;
+        let b4_rev = tracked
+            .as_ref()
+            .and_then(|t| t["series"]["revision"].as_u64())
+            .unwrap_or(1) as u32;
         if !b4_knows_prev && prev_msgid.is_some() {
             // Sent outside b4 (or imported): record it so v2 threads onto it.
-            self.b4()?.cmd(&sub.worktree, &env).args(["prep", "--manual-reroll", prev_msgid.as_deref().unwrap()]).check("Linking to the previous version")?;
+            self.b4()?
+                .cmd(&sub.worktree, &env)
+                .args(["prep", "--manual-reroll", prev_msgid.as_deref().unwrap()])
+                .check("Linking to the previous version")?;
         } else if b4_rev != sub.version {
-            self.b4()?.cmd(&sub.worktree, &env).args(["prep", "--force-revision", &sub.version.to_string()]).check("Setting the version")?;
+            self.b4()?
+                .cmd(&sub.worktree, &env)
+                .args(["prep", "--force-revision", &sub.version.to_string()])
+                .check("Setting the version")?;
         }
         let rd = git(&sub.worktree)
             .envs(&env)
-            .args(["range-diff", "--no-color", &format!("{old_base}..{old_tip}"), &format!("{}..HEAD", sub.base)])
+            .args([
+                "range-diff",
+                "--no-color",
+                &format!("{old_base}..{old_tip}"),
+                &format!("{}..HEAD", sub.base),
+            ])
             .run()?;
         sub.range_diff = rd.ok().then(|| rd.stdout.clone());
         let tags = sub.pending_trailers.len();
@@ -648,10 +976,15 @@ impl Workspace {
             log.push_str(&format!("- {l}\n"));
         }
         if tags > 0 {
-            log.push_str(&format!("- Collected {tags} review tag{}\n", if tags == 1 { "" } else { "s" }));
+            log.push_str(&format!(
+                "- Collected {tags} review tag{}\n",
+                if tags == 1 { "" } else { "s" }
+            ));
         }
         if let Some(m) = &prev_msgid {
-            log.push_str(&format!("- Link to v{old_version}: https://lore.kernel.org/r/{m}\n"));
+            log.push_str(&format!(
+                "- Link to v{old_version}: https://lore.kernel.org/r/{m}\n"
+            ));
         }
         sub.changelog = log;
         sub.pending_trailers.clear();
@@ -664,11 +997,46 @@ impl Workspace {
     /// Remove the worktree and branch of a submission.
     pub fn discard(&self, sub: &Submission) -> Result<()> {
         let env = self.env(false)?;
-        let _ = git(&sub.kernel_tree).envs(&env).args(["worktree", "remove", "--force", &sub.worktree.display().to_string()]).run();
-        let _ = git(&sub.kernel_tree).envs(&env).args(["branch", "-D", &sub.branch]).run();
-        let _ = git(&sub.kernel_tree).envs(&env).args(["worktree", "prune"]).run();
+        let _ = git(&sub.kernel_tree)
+            .envs(&env)
+            .args([
+                "worktree",
+                "remove",
+                "--force",
+                &sub.worktree.display().to_string(),
+            ])
+            .run();
+        let _ = git(&sub.kernel_tree)
+            .envs(&env)
+            .args(["branch", "-D", &sub.branch, &format!("{}-base", sub.branch)])
+            .run();
+        let _ = git(&sub.kernel_tree)
+            .envs(&env)
+            .args([
+                "config",
+                "--remove-section",
+                &format!("branch.{}", sub.branch),
+            ])
+            .run();
+        let _ = git(&sub.kernel_tree)
+            .envs(&env)
+            .args(["worktree", "prune"])
+            .run();
         Ok(())
     }
+}
+
+/// Directories to check out for a set of touched files (plus what the scripts need).
+pub fn sparse_dirs(touched: &[String]) -> Vec<String> {
+    let mut dirs: Vec<String> = vec!["scripts".into(), "Documentation/process".into()];
+    for f in touched {
+        if let Some((d, _)) = f.rsplit_once('/') {
+            if !dirs.iter().any(|x| x == d) {
+                dirs.push(d.to_string());
+            }
+        }
+    }
+    dirs
 }
 
 /// Keep user decisions (removed pills, manual additions) across preflight reruns.
@@ -684,7 +1052,8 @@ pub fn merge_recipients(old: &[Recipient], found: Vec<Recipient>) -> Vec<Recipie
         })
         .collect();
     for o in old {
-        if o.reason == "Added by you" && !out.iter().any(|r| r.email.eq_ignore_ascii_case(&o.email)) {
+        if o.reason == "Added by you" && !out.iter().any(|r| r.email.eq_ignore_ascii_case(&o.email))
+        {
             out.push(o.clone());
         }
     }
@@ -701,8 +1070,19 @@ pub fn manual_recipient(addr: &str, field: Field) -> Option<Recipient> {
         Some(i) => addr[..i].trim().trim_matches('"').to_string(),
         None => String::new(),
     };
-    let kind = if email.contains("@vger.") || email.contains("@lists.") { RecipientKind::List } else { RecipientKind::Person };
-    Some(Recipient { name, email, kind, field, reason: "Added by you".into(), removed: false })
+    let kind = if email.contains("@vger.") || email.contains("@lists.") {
+        RecipientKind::List
+    } else {
+        RecipientKind::Person
+    };
+    Some(Recipient {
+        name,
+        email,
+        kind,
+        field,
+        reason: "Added by you".into(),
+        removed: false,
+    })
 }
 
 struct RemoveDir(PathBuf);

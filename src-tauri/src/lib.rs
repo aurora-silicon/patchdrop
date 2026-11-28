@@ -5,7 +5,9 @@ mod secrets;
 
 use patchdrop_core::approval::{ApprovalRequest, SendKind};
 use patchdrop_core::b4::{EngineStatus, B4};
-use patchdrop_core::config::{smtp_preset, Identity, SmtpEncryption, Transport, DEFAULT_WEB_ENDPOINT};
+use patchdrop_core::config::{
+    smtp_preset, Identity, SmtpEncryption, Transport, DEFAULT_WEB_ENDPOINT,
+};
 use patchdrop_core::hub::{Backend, Discussion, Hub, Metadata, UiEvent, UiSink};
 use patchdrop_core::maintainers::Field;
 use patchdrop_core::model::Submission;
@@ -33,7 +35,14 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { identity: Identity { name: String::new(), email: String::new(), transport: Transport::None }, kernel_tree: None }
+        Self {
+            identity: Identity {
+                name: String::new(),
+                email: String::new(),
+                transport: Transport::None,
+            },
+            kernel_tree: None,
+        }
     }
 }
 
@@ -56,17 +65,30 @@ impl Ctx {
     }
     fn secrets(&self) -> SendSecrets {
         let email = self.settings.lock().unwrap().identity.email.clone();
-        SendSecrets { smtp_password: secrets::get(&format!("smtp:{email}")), signing_key: secrets::get(&format!("patatt:{email}")) }
+        SendSecrets {
+            smtp_password: secrets::get(&format!("smtp:{email}")),
+            signing_key: secrets::get(&format!("patatt:{email}")),
+        }
     }
     fn kernel_cwd(&self) -> PathBuf {
-        self.settings.lock().unwrap().kernel_tree.clone().unwrap_or_else(|| self.paths.data.clone())
+        self.settings
+            .lock()
+            .unwrap()
+            .kernel_tree
+            .clone()
+            .unwrap_or_else(|| self.paths.data.clone())
     }
 }
 
 struct TauriSink(tauri::AppHandle);
 impl UiSink for TauriSink {
     fn emit(&self, e: UiEvent) {
-        let focus = matches!(e, UiEvent::ApprovalRequested { .. } | UiEvent::Focus { .. } | UiEvent::ReplyDrafted { .. });
+        let focus = matches!(
+            e,
+            UiEvent::ApprovalRequested { .. }
+                | UiEvent::Focus { .. }
+                | UiEvent::ReplyDrafted { .. }
+        );
         let _ = self.0.emit("patchdrop://event", &e);
         if focus {
             if let Some(w) = self.0.get_webview_window("main") {
@@ -97,7 +119,9 @@ struct AppState {
 
 fn app_state_of(ctx: &Ctx) -> AppState {
     let s = ctx.settings.lock().unwrap().clone();
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "patchdrop".into());
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "patchdrop".into());
     let mut engine = B4::status(&ctx.paths.venv());
     if engine.b4.is_none() {
         if let Some(b) = ctx.hub.lock().ws.b4.as_ref() {
@@ -122,7 +146,9 @@ fn app_state_of(ctx: &Ctx) -> AppState {
     }
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
 }
 
@@ -147,7 +173,10 @@ async fn install_engine(ctx: State<'_, Arc<Ctx>>) -> CmdResult<AppState> {
 #[tauri::command]
 fn set_kernel_tree(ctx: State<'_, Arc<Ctx>>, path: PathBuf) -> CmdResult<AppState> {
     if !path.join("MAINTAINERS").is_file() || !path.join("scripts/get_maintainer.pl").is_file() {
-        return Err(format!("{} doesn't look like a Linux kernel source folder (no MAINTAINERS file).", path.display()));
+        return Err(format!(
+            "{} doesn't look like a Linux kernel source folder (no MAINTAINERS file).",
+            path.display()
+        ));
     }
     ctx.settings.lock().unwrap().kernel_tree = Some(path);
     ctx.save_settings()?;
@@ -156,18 +185,39 @@ fn set_kernel_tree(ctx: State<'_, Arc<Ctx>>, path: PathBuf) -> CmdResult<AppStat
 
 #[tauri::command]
 fn list_branches(ctx: State<'_, Arc<Ctx>>) -> CmdResult<Vec<String>> {
-    let tree = ctx.settings.lock().unwrap().kernel_tree.clone().ok_or("Choose your kernel source folder first.")?;
+    let tree = ctx
+        .settings
+        .lock()
+        .unwrap()
+        .kernel_tree
+        .clone()
+        .ok_or("Choose your kernel source folder first.")?;
     let o = git(&tree)
-        .args(["for-each-ref", "--sort=-committerdate", "--count=60", "--format=%(refname:short)", "refs/heads"])
+        .args([
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--count=60",
+            "--format=%(refname:short)",
+            "refs/heads",
+        ])
         .check("Listing branches")
         .map_err(err)?;
-    Ok(o.stdout.lines().filter(|b| !b.starts_with("patchdrop/") && !b.starts_with("b4/")).take(40).map(str::to_string).collect())
+    Ok(o.stdout
+        .lines()
+        .filter(|b| !b.starts_with("patchdrop/") && !b.starts_with("b4/"))
+        .take(40)
+        .map(str::to_string)
+        .collect())
 }
 
 // ---------------------------------------------------------------- accounts
 
 #[tauri::command]
-async fn start_web_relay(ctx: State<'_, Arc<Ctx>>, name: String, email: String) -> CmdResult<AppState> {
+async fn start_web_relay(
+    ctx: State<'_, Arc<Ctx>>,
+    name: String,
+    email: String,
+) -> CmdResult<AppState> {
     let c = ctx.inner().clone();
     blocking(move || {
         let (name, email) = (name.trim().to_string(), email.trim().to_string());
@@ -185,11 +235,26 @@ async fn start_web_relay(ctx: State<'_, Arc<Ctx>>, name: String, email: String) 
         };
         {
             let mut s = c.settings.lock().unwrap();
-            s.identity = Identity { name, email, transport: Transport::WebRelay { endpoint: DEFAULT_WEB_ENDPOINT.into(), verified: false } };
+            s.identity = Identity {
+                name,
+                email,
+                transport: Transport::WebRelay {
+                    endpoint: DEFAULT_WEB_ENDPOINT.into(),
+                    verified: false,
+                },
+            };
         }
         c.save_settings()?;
         let st = c.hub.lock();
-        send::web_auth_new(&st.ws, &c.kernel_cwd(), &SendSecrets { smtp_password: None, signing_key: Some(key) }).map_err(err)?;
+        send::web_auth_new(
+            &st.ws,
+            &c.kernel_cwd(),
+            &SendSecrets {
+                smtp_password: None,
+                signing_key: Some(key),
+            },
+        )
+        .map_err(err)?;
         drop(st);
         Ok(app_state_of(&c))
     })
@@ -277,7 +342,13 @@ struct StageArgs {
 async fn stage(ctx: State<'_, Arc<Ctx>>, req: StageArgs) -> CmdResult<Submission> {
     let c = ctx.inner().clone();
     blocking(move || {
-        let r = StageRequest { paths: req.paths, branch: req.branch, mode: req.mode, kernel_tree: None, base: None };
+        let r = StageRequest {
+            paths: req.paths,
+            branch: req.branch,
+            mode: req.mode,
+            kernel_tree: None,
+            base: None,
+        };
         c.hub.stage_patch(r, "ui").map_err(err)
     })
     .await
@@ -303,10 +374,20 @@ struct MetaArgs {
 }
 
 #[tauri::command]
-async fn set_metadata(ctx: State<'_, Arc<Ctx>>, id: String, meta: MetaArgs) -> CmdResult<Submission> {
+async fn set_metadata(
+    ctx: State<'_, Arc<Ctx>>,
+    id: String,
+    meta: MetaArgs,
+) -> CmdResult<Submission> {
     let c = ctx.inner().clone();
     blocking(move || {
-        let m = Metadata { mode: meta.mode, cover_subject: meta.cover_subject, cover_body: meta.cover_body, testing: meta.testing, changelog: meta.changelog };
+        let m = Metadata {
+            mode: meta.mode,
+            cover_subject: meta.cover_subject,
+            cover_body: meta.cover_body,
+            testing: meta.testing,
+            changelog: meta.changelog,
+        };
         let s = c.hub.set_submission_metadata(&id, m, "ui").map_err(err)?;
         Ok(s)
     })
@@ -314,12 +395,25 @@ async fn set_metadata(ctx: State<'_, Arc<Ctx>>, id: String, meta: MetaArgs) -> C
 }
 
 #[tauri::command]
-fn set_recipient(ctx: State<'_, Arc<Ctx>>, id: String, email: String, removed: Option<bool>, field: Option<Field>) -> CmdResult<Submission> {
-    ctx.hub.set_recipient(&id, &email, removed, field).map_err(err)
+fn set_recipient(
+    ctx: State<'_, Arc<Ctx>>,
+    id: String,
+    email: String,
+    removed: Option<bool>,
+    field: Option<Field>,
+) -> CmdResult<Submission> {
+    ctx.hub
+        .set_recipient(&id, &email, removed, field)
+        .map_err(err)
 }
 
 #[tauri::command]
-fn add_recipient(ctx: State<'_, Arc<Ctx>>, id: String, address: String, field: Field) -> CmdResult<Submission> {
+fn add_recipient(
+    ctx: State<'_, Arc<Ctx>>,
+    id: String,
+    address: String,
+    field: Field,
+) -> CmdResult<Submission> {
     let r = manual_recipient(&address, field).ok_or("That doesn't look like an email address.")?;
     ctx.hub.add_recipient(&id, r).map_err(err)
 }
@@ -355,17 +449,39 @@ struct SendPreview {
 
 fn preview_of(ctx: &Ctx, req: ApprovalRequest) -> CmdResult<SendPreview> {
     let sub = ctx.hub.get(&req.submission_id).map_err(err)?;
-    let rendered = if req.kind == SendKind::ThreadReply { vec![] } else { ctx.hub.render(&sub.id).map_err(err)? };
+    let rendered = if req.kind == SendKind::ThreadReply {
+        vec![]
+    } else {
+        ctx.hub.render(&sub.id).map_err(err)?
+    };
     let warnings = sub
         .preflight
         .as_ref()
-        .map(|p| p.issues.iter().filter(|i| i.severity == patchdrop_core::checkpatch::Severity::Error && !i.autofixable).map(|i| i.title.clone()).collect())
+        .map(|p| {
+            p.issues
+                .iter()
+                .filter(|i| {
+                    i.severity == patchdrop_core::checkpatch::Severity::Error && !i.autofixable
+                })
+                .map(|i| i.title.clone())
+                .collect()
+        })
         .unwrap_or_default();
-    Ok(SendPreview { reply: sub.reply_draft.clone(), request: req, submission: sub, rendered, warnings })
+    Ok(SendPreview {
+        reply: sub.reply_draft.clone(),
+        request: req,
+        submission: sub,
+        rendered,
+        warnings,
+    })
 }
 
 #[tauri::command]
-async fn prepare_send(ctx: State<'_, Arc<Ctx>>, id: String, kind: SendKind) -> CmdResult<SendPreview> {
+async fn prepare_send(
+    ctx: State<'_, Arc<Ctx>>,
+    id: String,
+    kind: SendKind,
+) -> CmdResult<SendPreview> {
     let c = ctx.inner().clone();
     blocking(move || {
         let r = c.hub.gate.request(&id, kind, "ui", "");
@@ -378,7 +494,11 @@ async fn prepare_send(ctx: State<'_, Arc<Ctx>>, id: String, kind: SendKind) -> C
 async fn preview_request(ctx: State<'_, Arc<Ctx>>, request_id: String) -> CmdResult<SendPreview> {
     let c = ctx.inner().clone();
     blocking(move || {
-        let r = c.hub.gate.get(&request_id).ok_or("This send request has already been used or cancelled.")?;
+        let r = c
+            .hub
+            .gate
+            .get(&request_id)
+            .ok_or("This send request has already been used or cancelled.")?;
         preview_of(&c, r)
     })
     .await
@@ -387,7 +507,16 @@ async fn preview_request(ctx: State<'_, Arc<Ctx>>, request_id: String) -> CmdRes
 #[tauri::command]
 async fn pending_approvals(ctx: State<'_, Arc<Ctx>>) -> CmdResult<Vec<SendPreview>> {
     let c = ctx.inner().clone();
-    blocking(move || Ok(c.hub.gate.pending().into_iter().filter(|r| r.origin == "mcp").filter_map(|r| preview_of(&c, r).ok()).collect())).await
+    blocking(move || {
+        Ok(c.hub
+            .gate
+            .pending()
+            .into_iter()
+            .filter(|r| r.origin == "mcp")
+            .filter_map(|r| preview_of(&c, r).ok())
+            .collect())
+    })
+    .await
 }
 
 /// The human clicked Send in the confirmation modal. The only path to `confirm_send`.
@@ -425,7 +554,14 @@ async fn sync_all(ctx: State<'_, Arc<Ctx>>) -> CmdResult<Vec<Submission>> {
 }
 
 fn sync_sent(hub: &Hub) {
-    let ids: Vec<String> = hub.lock().store.all().iter().filter(|s| s.current_msgid().is_some()).map(|s| s.id.clone()).collect();
+    let ids: Vec<String> = hub
+        .lock()
+        .store
+        .all()
+        .iter()
+        .filter(|s| s.current_msgid().is_some())
+        .map(|s| s.id.clone())
+        .collect();
     for id in ids {
         let _ = hub.sync(&id);
     }
@@ -442,7 +578,12 @@ async fn discussion(ctx: State<'_, Arc<Ctx>>, id: String, refresh: bool) -> CmdR
     let c = ctx.inner().clone();
     blocking(move || {
         // First open after a restart: the thread cache is empty, so fetch it.
-        let need = refresh || (c.hub.thread_messages(&id).is_empty() && c.hub.get(&id).map(|s| s.current_msgid().is_some()).unwrap_or(false));
+        let need = refresh
+            || (c.hub.thread_messages(&id).is_empty()
+                && c.hub
+                    .get(&id)
+                    .map(|s| s.current_msgid().is_some())
+                    .unwrap_or(false));
         c.hub.get_rfc_discussion(&id, need).map_err(err)
     })
     .await
@@ -454,8 +595,15 @@ fn mark_read(ctx: State<'_, Arc<Ctx>>, id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-fn draft_reply(ctx: State<'_, Arc<Ctx>>, id: String, msgid: Option<String>, body: String) -> CmdResult<ReplyDraft> {
-    ctx.hub.draft_thread_reply(&id, msgid.as_deref(), &body, "ui").map_err(err)
+fn draft_reply(
+    ctx: State<'_, Arc<Ctx>>,
+    id: String,
+    msgid: Option<String>,
+    body: String,
+) -> CmdResult<ReplyDraft> {
+    ctx.hub
+        .draft_thread_reply(&id, msgid.as_deref(), &body, "ui")
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -483,7 +631,12 @@ struct RerollArgs {
 #[tauri::command]
 async fn reroll(ctx: State<'_, Arc<Ctx>>, id: String, req: RerollArgs) -> CmdResult<Submission> {
     let c = ctx.inner().clone();
-    blocking(move || c.hub.reroll(&id, req.paths, req.branch, &req.changelog).map_err(err)).await
+    blocking(move || {
+        c.hub
+            .reroll(&id, req.paths, req.branch, &req.changelog)
+            .map_err(err)
+    })
+    .await
 }
 
 // ---------------------------------------------------------------- entry
@@ -495,14 +648,22 @@ pub fn run() {
             let data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data)?;
             let paths = Paths::new(&data);
-            let settings: Settings = std::fs::read(paths.settings()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let settings: Settings = std::fs::read(paths.settings())
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
             let mut ws = Workspace::new(paths.clone(), settings.identity.clone());
             ws.b4 = B4::ensure(&paths.venv(), false).ok();
             let need_engine = ws.b4.is_none();
             let hub = Arc::new(Hub::new(ws, Arc::new(TauriSink(app.handle().clone())))?);
             hub.lock().kernel_tree = settings.kernel_tree.clone();
-            let mcp = Arc::new(patchdrop_mcp::McpServer::new(hub.clone() as Arc<dyn Backend>));
-            let port = std::env::var("PATCHDROP_MCP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
+            let mcp = Arc::new(patchdrop_mcp::McpServer::new(
+                hub.clone() as Arc<dyn Backend>
+            ));
+            let port = std::env::var("PATCHDROP_MCP_PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(0);
             let handle = patchdrop_mcp::http::serve(mcp, &data, port).ok();
             let ctx = Arc::new(Ctx {
                 hub: hub.clone(),

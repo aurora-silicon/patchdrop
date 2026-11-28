@@ -19,7 +19,12 @@ pub enum Transport {
     /// kernel.org web relay: no SMTP needed. `verified` once the emailed code was accepted.
     WebRelay { endpoint: String, verified: bool },
     /// The user's own mail server with an app password (kept in the OS keychain).
-    Smtp { server: String, port: u16, encryption: SmtpEncryption, user: String },
+    Smtp {
+        server: String,
+        port: u16,
+        encryption: SmtpEncryption,
+        user: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +68,9 @@ pub fn smtp_preset(email: &str) -> Option<(String, u16, SmtpEncryption)> {
     let p = |s: &str, port, enc| Some((s.to_string(), port, enc));
     match domain.as_str() {
         "gmail.com" | "googlemail.com" => p("smtp.gmail.com", 587, SmtpEncryption::Tls),
-        "outlook.com" | "hotmail.com" | "live.com" => p("smtp-mail.outlook.com", 587, SmtpEncryption::Tls),
+        "outlook.com" | "hotmail.com" | "live.com" => {
+            p("smtp-mail.outlook.com", 587, SmtpEncryption::Tls)
+        }
         "fastmail.com" | "fastmail.fm" => p("smtp.fastmail.com", 465, SmtpEncryption::Ssl),
         "icloud.com" | "me.com" => p("smtp.mail.me.com", 587, SmtpEncryption::Tls),
         "yahoo.com" => p("smtp.mail.yahoo.com", 465, SmtpEncryption::Ssl),
@@ -118,7 +125,13 @@ pub fn render_gitconfig(i: &GitConfigInputs) -> String {
             git_quote(&format!("ed25519:{}", p.display()))
         ));
     }
-    if let Transport::Smtp { server, port, encryption, user } = &id.transport {
+    if let Transport::Smtp {
+        server,
+        port,
+        encryption,
+        user,
+    } = &id.transport
+    {
         s.push_str(&format!(
             "[sendemail]\n\tsmtpServer = {}\n\tsmtpServerPort = {port}\n\tsmtpEncryption = {}\n\tsmtpUser = {}\n\tfrom = {}\n",
             git_quote(server),
@@ -174,7 +187,10 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// Environment that makes git/b4 read only PatchDrop's config, not the user's.
 pub fn git_env(global_config: &Path, cache_dir: &Path) -> BTreeMap<String, String> {
     let mut e = BTreeMap::new();
-    e.insert("GIT_CONFIG_GLOBAL".into(), global_config.display().to_string());
+    e.insert(
+        "GIT_CONFIG_GLOBAL".into(),
+        global_config.display().to_string(),
+    );
     e.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
     e.insert("XDG_CACHE_HOME".into(), cache_dir.display().to_string());
     e
@@ -196,10 +212,20 @@ mod tests {
                 user: "jane@fastmail.com".into(),
             },
         };
-        let base = render_gitconfig(&GitConfigInputs { identity: &id, smtp_password: None, signing_key_path: None, same_thread: false });
+        let base = render_gitconfig(&GitConfigInputs {
+            identity: &id,
+            smtp_password: None,
+            signing_key_path: None,
+            same_thread: false,
+        });
         assert!(base.contains("name = \"Jane \\\"JD\\\" Doe\""));
         assert!(!base.contains("smtpPass"));
-        let send = render_gitconfig(&GitConfigInputs { identity: &id, smtp_password: Some("app-pass-1234"), signing_key_path: None, same_thread: true });
+        let send = render_gitconfig(&GitConfigInputs {
+            identity: &id,
+            smtp_password: Some("app-pass-1234"),
+            signing_key_path: None,
+            same_thread: true,
+        });
         assert!(send.contains("smtpPass = \"app-pass-1234\""));
         assert!(send.contains("send-same-thread = yes"));
         assert_eq!(crate::run::redact("x app-pass-1234 y"), "x ******** y");
@@ -221,7 +247,10 @@ mod tests {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+                assert_eq!(
+                    std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
             }
         }
         assert!(!p.exists());

@@ -16,7 +16,9 @@ pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("PATCHDROP_DATA_DIR") {
         return PathBuf::from(d);
     }
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join(APP_ID)
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(APP_ID)
 }
 
 fn discovery(dir: &Path) -> Option<Discovery> {
@@ -31,7 +33,10 @@ fn forward(d: &Discovery, msg: &Value) -> Result<Option<Value>, String> {
         .send_json(msg.clone());
     match r {
         Ok(resp) if resp.status() == 202 => Ok(None),
-        Ok(resp) => resp.into_json::<Value>().map(Some).map_err(|e| e.to_string()),
+        Ok(resp) => resp
+            .into_json::<Value>()
+            .map(Some)
+            .map_err(|e| e.to_string()),
         Err(e) => Err(e.to_string()),
     }
 }

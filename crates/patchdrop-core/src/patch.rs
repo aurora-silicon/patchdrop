@@ -51,7 +51,10 @@ static PREFIX_RE: LazyLock<Regex> =
 /// Split `[RFC PATCH v2 1/3] drm/amdgpu: fix x` into its prefix and the title.
 pub fn parse_subject(subject: &str) -> (SubjectPrefix, String) {
     let subject = subject.trim();
-    let mut prefix = SubjectPrefix { version: 1, ..Default::default() };
+    let mut prefix = SubjectPrefix {
+        version: 1,
+        ..Default::default()
+    };
     let Some(caps) = PREFIX_RE.captures(subject) else {
         return (prefix, subject.to_string());
     };
@@ -77,9 +80,18 @@ pub fn parse_subject(subject: &str) -> (SubjectPrefix, String) {
             prefix.extra.push(tok.to_string());
         }
     }
-    if !saw_patch && prefix.mode != Mode::Rfc && prefix.extra.len() == inner.split_whitespace().count() {
+    if !saw_patch
+        && prefix.mode != Mode::Rfc
+        && prefix.extra.len() == inner.split_whitespace().count()
+    {
         // Not a patch prefix at all (e.g. "[GIT PULL]"): leave the subject alone.
-        return (SubjectPrefix { version: 1, ..Default::default() }, subject.to_string());
+        return (
+            SubjectPrefix {
+                version: 1,
+                ..Default::default()
+            },
+            subject.to_string(),
+        );
     }
     (prefix, rest)
 }
@@ -134,7 +146,10 @@ pub fn parse_trailer(line: &str) -> Option<Trailer> {
         .find(|k| k.to_ascii_lowercase() == key_lc)
         .map(|k| k.to_string())
         .unwrap_or_else(|| c[1].to_string());
-    Some(Trailer { key, value: c[2].to_string() })
+    Some(Trailer {
+        key,
+        value: c[2].to_string(),
+    })
 }
 
 /// One patch email as produced by `git format-patch`.
@@ -163,7 +178,10 @@ pub struct Patch {
 
 impl Patch {
     pub fn trailers(&self) -> Vec<Trailer> {
-        trailer_block(&self.message).into_iter().filter_map(|l| parse_trailer(&l)).collect()
+        trailer_block(&self.message)
+            .into_iter()
+            .filter_map(|l| parse_trailer(&l))
+            .collect()
     }
 
     pub fn signed_off_by(&self) -> Vec<String> {
@@ -186,7 +204,10 @@ impl Patch {
     /// Re-render this patch as an mbox message with a new prefix and extra trailers.
     pub fn render(&self, prefix: &SubjectPrefix, add_trailers: &[Trailer]) -> String {
         let message = add_trailers_to_message(&self.message, add_trailers);
-        let commit = self.commit.as_deref().unwrap_or("0000000000000000000000000000000000000000");
+        let commit = self
+            .commit
+            .as_deref()
+            .unwrap_or("0000000000000000000000000000000000000000");
         let mut out = format!(
             "From {commit} Mon Sep 17 00:00:00 2001\nFrom: {}\nDate: {}\nSubject: {} {}\n\n{}\n---\n",
             self.from,
@@ -224,11 +245,17 @@ pub fn trailer_block(message: &str) -> Vec<String> {
 
 /// Insert trailers above the author's Signed-off-by (the order b4 uses), skipping duplicates.
 pub fn add_trailers_to_message(message: &str, add: &[Trailer]) -> String {
-    let existing: Vec<Trailer> =
-        trailer_block(message).iter().filter_map(|l| parse_trailer(l)).collect();
+    let existing: Vec<Trailer> = trailer_block(message)
+        .iter()
+        .filter_map(|l| parse_trailer(l))
+        .collect();
     let new: Vec<&Trailer> = add
         .iter()
-        .filter(|t| !existing.iter().any(|e| e.key.eq_ignore_ascii_case(&t.key) && e.value == t.value))
+        .filter(|t| {
+            !existing
+                .iter()
+                .any(|e| e.key.eq_ignore_ascii_case(&t.key) && e.value == t.value)
+        })
         .collect();
     if new.is_empty() {
         return message.to_string();
@@ -240,7 +267,10 @@ pub fn add_trailers_to_message(message: &str, add: &[Trailer]) -> String {
     out.push_str("\n\n");
     let mut lines: Vec<String> = block.clone();
     // b4 puts collected trailers before the last Signed-off-by (the submitter's chain).
-    let pos = lines.iter().rposition(|l| l.starts_with("Signed-off-by:")).unwrap_or(lines.len());
+    let pos = lines
+        .iter()
+        .rposition(|l| l.starts_with("Signed-off-by:"))
+        .unwrap_or(lines.len());
     for (i, t) in new.iter().enumerate() {
         lines.insert(pos + i, t.line());
     }
@@ -263,7 +293,12 @@ pub fn parse_patch(text: &str) -> Option<Patch> {
     let mut last: Option<&str> = None;
     for line in headers.lines() {
         if let Some(rest) = line.strip_prefix("From ") {
-            if !line.contains(':') || rest.split_whitespace().next().is_some_and(|s| s.len() == 40) {
+            if !line.contains(':')
+                || rest
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|s| s.len() == 40)
+            {
                 commit = rest.split_whitespace().next().map(str::to_string);
                 continue;
             }
@@ -282,7 +317,9 @@ pub fn parse_patch(text: &str) -> Option<Patch> {
             }
             continue;
         }
-        let Some((k, v)) = line.split_once(':') else { continue };
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
         let k = k.trim().to_ascii_lowercase();
         let v = v.trim().to_string();
         match k.as_str() {
@@ -308,9 +345,11 @@ pub fn parse_patch(text: &str) -> Option<Patch> {
     let (prefix, title) = parse_subject(&subject);
 
     // Message / notes / diff split.
-    let (message, after) = match body.find("\n---\n").map(|i| (i, 5)).or_else(|| {
-        body.starts_with("---\n").then_some((0, 4))
-    }) {
+    let (message, after) = match body
+        .find("\n---\n")
+        .map(|i| (i, 5))
+        .or_else(|| body.starts_with("---\n").then_some((0, 4)))
+    {
         Some((i, skip)) => (body[..i].to_string(), body[i + skip..].to_string()),
         None => match body.find("\ndiff --git ") {
             Some(i) => (body[..i].to_string(), body[i + 1..].to_string()),
@@ -349,7 +388,11 @@ pub fn parse_patch(text: &str) -> Option<Patch> {
     let base_commit = notes
         .lines()
         .chain(diff.lines())
-        .find_map(|l| l.strip_prefix("base-commit: ").map(|s| s.trim().to_string()));
+        .chain(message.lines())
+        .find_map(|l| {
+            l.strip_prefix("base-commit: ")
+                .map(|s| s.trim().to_string())
+        });
     Some(Patch {
         from,
         date,
@@ -404,8 +447,7 @@ fn looks_like_mbox_from(line: &str) -> bool {
     it.next();
     let who = it.next().unwrap_or("");
     let day = it.next().unwrap_or("");
-    !who.ends_with(':')
-        && ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].contains(&day)
+    !who.ends_with(':') && ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].contains(&day)
 }
 
 /// Parse every patch in a set of files' contents, sorted by series index.
@@ -501,11 +543,20 @@ mod tests {
         let out = add_trailers_to_message(
             msg,
             &[
-                Trailer { key: "Reviewed-by".into(), value: "R <r@x>".into() },
-                Trailer { key: "Fixes".into(), value: "abc (\"x\")".into() },
+                Trailer {
+                    key: "Reviewed-by".into(),
+                    value: "R <r@x>".into(),
+                },
+                Trailer {
+                    key: "Fixes".into(),
+                    value: "abc (\"x\")".into(),
+                },
             ],
         );
-        assert_eq!(out, "Fix it.\n\nFixes: abc (\"x\")\nReviewed-by: R <r@x>\nSigned-off-by: A <a@x>\n");
+        assert_eq!(
+            out,
+            "Fix it.\n\nFixes: abc (\"x\")\nReviewed-by: R <r@x>\nSigned-off-by: A <a@x>\n"
+        );
     }
 
     #[test]
@@ -513,7 +564,13 @@ mod tests {
         let p = parse_patch(SAMPLE).unwrap();
         let mut pre = p.prefix.clone();
         pre.version = 2;
-        let out = p.render(&pre, &[Trailer { key: "Acked-by".into(), value: "M <m@x>".into() }]);
+        let out = p.render(
+            &pre,
+            &[Trailer {
+                key: "Acked-by".into(),
+                value: "M <m@x>".into(),
+            }],
+        );
         let again = parse_patch(&out).unwrap();
         assert_eq!(again.prefix.version, 2);
         assert_eq!(again.title, p.title);

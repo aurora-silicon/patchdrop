@@ -23,11 +23,17 @@ pub struct Message {
 }
 
 fn strip_angles(s: &str) -> String {
-    s.trim().trim_start_matches('<').trim_end_matches('>').to_string()
+    s.trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .to_string()
 }
 
 fn ids(s: &str) -> Vec<String> {
-    s.split_whitespace().filter(|t| t.contains('@')).map(strip_angles).collect()
+    s.split_whitespace()
+        .filter(|t| t.contains('@'))
+        .map(strip_angles)
+        .collect()
 }
 
 /// Parse one RFC 822 message.
@@ -37,7 +43,10 @@ pub fn parse_message(raw: &[u8]) -> Option<Message> {
     use mailparse::MailHeaderMap;
     let msgid = strip_angles(&h.get_first_value("Message-ID")?);
     let from = h.get_first_value("From").unwrap_or_default();
-    let (from_name, from_email) = match mailparse::addrparse(&from).ok().and_then(|l| l.extract_single_info()) {
+    let (from_name, from_email) = match mailparse::addrparse(&from)
+        .ok()
+        .and_then(|l| l.extract_single_info())
+    {
         Some(info) => (info.display_name.unwrap_or_default(), info.addr),
         None => (from.clone(), from.clone()),
     };
@@ -51,7 +60,9 @@ pub fn parse_message(raw: &[u8]) -> Option<Message> {
                     .iter()
                     .flat_map(|a| match a {
                         mailparse::MailAddr::Single(s) => vec![s.to_string()],
-                        mailparse::MailAddr::Group(g) => g.addrs.iter().map(|s| s.to_string()).collect(),
+                        mailparse::MailAddr::Group(g) => {
+                            g.addrs.iter().map(|s| s.to_string()).collect()
+                        }
                     })
                     .collect::<Vec<_>>(),
                 Err(_) => vec![v.clone()],
@@ -61,8 +72,14 @@ pub fn parse_message(raw: &[u8]) -> Option<Message> {
     let body = text_body(&parsed).replace("\r\n", "\n");
     Some(Message {
         msgid,
-        in_reply_to: h.get_first_value("In-Reply-To").map(|v| ids(&v)).and_then(|v| v.into_iter().next()),
-        references: h.get_first_value("References").map(|v| ids(&v)).unwrap_or_default(),
+        in_reply_to: h
+            .get_first_value("In-Reply-To")
+            .map(|v| ids(&v))
+            .and_then(|v| v.into_iter().next()),
+        references: h
+            .get_first_value("References")
+            .map(|v| ids(&v))
+            .unwrap_or_default(),
         from_name,
         from_email,
         date,
@@ -109,7 +126,11 @@ fn unescape_mboxrd(s: &str) -> String {
     s.lines()
         .map(|l| {
             let t = l.trim_start_matches('>');
-            if t.starts_with("From ") && l.len() > t.len() { &l[1..] } else { l }
+            if t.starts_with("From ") && l.len() > t.len() {
+                &l[1..]
+            } else {
+                l
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -121,11 +142,21 @@ fn unescape_mboxrd(s: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Block {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// Quoted text from earlier mail; `depth` 2+ is collapsed by default.
-    Quote { text: String, depth: u32 },
+    Quote {
+        text: String,
+        depth: u32,
+    },
     /// A review comment pinned under the diff lines it quotes.
-    InlineComment { file: Option<String>, hunk: Option<String>, context: String, comment: String },
+    InlineComment {
+        file: Option<String>,
+        hunk: Option<String>,
+        context: String,
+        comment: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,7 +263,8 @@ pub fn bot_name(email: &str, name: &str) -> Option<String> {
         .map(|(_, n)| n.to_string())
         .or_else(|| {
             let n = name.to_ascii_lowercase();
-            (n.contains("robot") || n.ends_with(" bot") || n.ends_with("-bot")).then(|| name.to_string())
+            (n.contains("robot") || n.ends_with(" bot") || n.ends_with("-bot"))
+                .then(|| name.to_string())
         })
 }
 
@@ -257,7 +289,8 @@ fn is_diff_quote(s: &str) -> bool {
         || s.starts_with("@@")
         || s.starts_with("+++ ")
         || s.starts_with("--- a/")
-        || ((s.starts_with('+') || s.starts_with('-') || s.starts_with(' ') || s.is_empty()) && !s.starts_with("-- "))
+        || ((s.starts_with('+') || s.starts_with('-') || s.starts_with(' ') || s.is_empty())
+            && !s.starts_with("-- "))
 }
 
 /// Split a message body into blocks, pinning comments under quoted diff hunks.
@@ -277,8 +310,12 @@ pub fn body_blocks(body: &str, replying_to_patch: bool) -> Vec<Block> {
     let mut diff_ctx: Vec<String> = Vec::new();
     let mut pending_diff = false;
 
-    let flush_text = |text: &mut Vec<String>, blocks: &mut Vec<Block>, pending_diff: &mut bool,
-                      diff_ctx: &mut Vec<String>, file: &Option<String>, hunk: &Option<String>| {
+    let flush_text = |text: &mut Vec<String>,
+                      blocks: &mut Vec<Block>,
+                      pending_diff: &mut bool,
+                      diff_ctx: &mut Vec<String>,
+                      file: &Option<String>,
+                      hunk: &Option<String>| {
         let t = text.join("\n").trim().to_string();
         text.clear();
         if t.is_empty() {
@@ -300,11 +337,25 @@ pub fn body_blocks(body: &str, replying_to_patch: bool) -> Vec<Block> {
     };
 
     for (i, line) in lines.iter().enumerate() {
-        let depth = line.chars().take_while(|c| *c == '>' || *c == ' ').filter(|c| *c == '>').count() as u32;
+        let depth = line
+            .chars()
+            .take_while(|c| *c == '>' || *c == ' ')
+            .filter(|c| *c == '>')
+            .count() as u32;
         if depth > 0 {
-            flush_text(&mut text, &mut blocks, &mut pending_diff, &mut diff_ctx, &file, &hunk);
+            flush_text(
+                &mut text,
+                &mut blocks,
+                &mut pending_diff,
+                &mut diff_ctx,
+                &file,
+                &hunk,
+            );
             let content = strip_quote(line);
-            if replying_to_patch && depth == 1 && is_diff_quote(&content) && !content.trim().is_empty()
+            if replying_to_patch
+                && depth == 1
+                && is_diff_quote(&content)
+                && !content.trim().is_empty()
                 || (replying_to_patch && depth == 1 && pending_diff && content.trim().is_empty())
             {
                 if let Some(rest) = content.strip_prefix("diff --git a/") {
@@ -341,13 +392,22 @@ pub fn body_blocks(body: &str, replying_to_patch: bool) -> Vec<Block> {
         }
         // Drop "On <date>, X wrote:" lines that introduce a quote.
         if WROTE_RE.is_match(line)
-            && lines.get(i + 1).is_some_and(|n| n.trim_start().starts_with('>') || n.trim().is_empty())
+            && lines
+                .get(i + 1)
+                .is_some_and(|n| n.trim_start().starts_with('>') || n.trim().is_empty())
         {
             continue;
         }
         text.push(line.to_string());
     }
-    flush_text(&mut text, &mut blocks, &mut pending_diff, &mut diff_ctx, &file, &hunk);
+    flush_text(
+        &mut text,
+        &mut blocks,
+        &mut pending_diff,
+        &mut diff_ctx,
+        &file,
+        &hunk,
+    );
     // A trailing quote with nothing after it (bottom-quoting) is noise.
     while matches!(blocks.last(), Some(Block::Quote { .. })) {
         blocks.pop();
@@ -399,20 +459,42 @@ pub fn signals(text: &str) -> Vec<Signal> {
             continue;
         }
         let snippet = |s: &str| -> String {
-            if s.chars().count() > 160 { s.chars().take(157).collect::<String>() + "..." } else { s.to_string() }
+            if s.chars().count() > 160 {
+                s.chars().take(157).collect::<String>() + "..."
+            } else {
+                s.to_string()
+            }
         };
         if NAK_RE.is_match(para) {
-            out.push(Signal { kind: SignalKind::Objection, text: snippet(&flat) });
+            out.push(Signal {
+                kind: SignalKind::Objection,
+                text: snippet(&flat),
+            });
         } else if APPLIED_RE.is_match(para) {
-            out.push(Signal { kind: SignalKind::Applied, text: snippet(&flat) });
-        } else if para.lines().any(|l| parse_trailer(l).is_some_and(|t| t.is_approval())) {
+            out.push(Signal {
+                kind: SignalKind::Applied,
+                text: snippet(&flat),
+            });
+        } else if para
+            .lines()
+            .any(|l| parse_trailer(l).is_some_and(|t| t.is_approval()))
+        {
             // Reported via trailers.
         } else if ALT_RE.is_match(&flat) {
-            out.push(Signal { kind: SignalKind::Alternative, text: snippet(&flat) });
+            out.push(Signal {
+                kind: SignalKind::Alternative,
+                text: snippet(&flat),
+            });
         } else if REQ_RE.is_match(&flat) {
-            out.push(Signal { kind: SignalKind::ChangeRequest, text: snippet(&flat) });
+            out.push(Signal {
+                kind: SignalKind::ChangeRequest,
+                text: snippet(&flat),
+            });
         } else if let Some(q) = QUESTION_RE.find(&flat) {
-            out.push(Signal { kind: SignalKind::Question, text: snippet(q.as_str().trim()) });
+            out.push(Signal {
+                kind: SignalKind::Question,
+                text: snippet(q.as_str().trim()),
+            });
         }
     }
     out
@@ -421,20 +503,36 @@ pub fn signals(text: &str) -> Vec<Signal> {
 pub fn ci_result(m: &Message, bot: &str) -> Option<CiResult> {
     let b = m.body.to_ascii_lowercase();
     let subj = m.subject.to_ascii_lowercase();
-    let (state, summary) = if b.contains("build error") || b.contains("error:") && bot == "Kernel Test Robot" {
+    let (state, summary) = if b.contains("build error")
+        || b.contains("error:") && bot == "Kernel Test Robot"
+    {
         (CiState::Fail, "Build check failed")
-    } else if b.contains("build warning") || b.contains("sparse warnings") || b.contains("warning:") {
+    } else if b.contains("build warning") || b.contains("sparse warnings") || b.contains("warning:")
+    {
         (CiState::Warn, "Build warnings reported")
-    } else if b.contains("regression") || b.contains("kernel bug") || b.contains("oops") || b.contains("crash") {
+    } else if b.contains("regression")
+        || b.contains("kernel bug")
+        || b.contains("oops")
+        || b.contains("crash")
+    {
         (CiState::Fail, "Test regression reported")
-    } else if b.contains("build success") || subj.contains("build success") || b.contains("passed") || b.contains("success") {
+    } else if b.contains("build success")
+        || subj.contains("build success")
+        || b.contains("passed")
+        || b.contains("success")
+    {
         (CiState::Pass, "Build & boot checks passed")
     } else if APPLIED_RE.is_match(&m.body) {
         (CiState::Pass, "Applied by the maintainer")
     } else {
         return None;
     };
-    Some(CiResult { bot: bot.to_string(), state, summary: summary.to_string(), msgid: m.msgid.clone() })
+    Some(CiResult {
+        bot: bot.to_string(),
+        state,
+        summary: summary.to_string(),
+        msgid: m.msgid.clone(),
+    })
 }
 
 /// Build the chat-style view of a thread.
@@ -443,14 +541,25 @@ pub fn build_view(messages: &[Message], author_email: &str) -> ThreadView {
     let by_id: HashMap<&str, &Message> = messages.iter().map(|m| (m.msgid.as_str(), m)).collect();
     let root = messages
         .iter()
-        .find(|m| m.in_reply_to.as_deref().map(|p| !by_id.contains_key(p)).unwrap_or(true))
+        .find(|m| {
+            m.in_reply_to
+                .as_deref()
+                .map(|p| !by_id.contains_key(p))
+                .unwrap_or(true)
+        })
         .or(messages.first());
     let root_id = root.map(|m| m.msgid.clone()).unwrap_or_default();
-    let subject = root.map(|m| parse_subject(&m.subject).1).unwrap_or_default();
+    let subject = root
+        .map(|m| parse_subject(&m.subject).1)
+        .unwrap_or_default();
 
     let patch_info = |m: &Message| -> Option<(u32, u32, String)> {
         let (p, title) = parse_subject(&m.subject);
-        let is_reply = m.subject.trim_start().to_ascii_lowercase().starts_with("re:");
+        let is_reply = m
+            .subject
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("re:");
         if is_reply || !m.subject.contains("PATCH") {
             return None;
         }
@@ -494,7 +603,13 @@ pub fn build_view(messages: &[Message], author_email: &str) -> ThreadView {
         let replying_to_patch = target_info.as_ref().is_some_and(|t| t.0 > 0);
         let blocks = if info.is_some() {
             // The patch itself: show the description only; the diff is rendered separately.
-            let desc = m.body.split("\n---\n").next().unwrap_or("").trim().to_string();
+            let desc = m
+                .body
+                .split("\n---\n")
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             vec![Block::Text { text: desc }]
         } else {
             body_blocks(&m.body, replying_to_patch)
@@ -518,10 +633,15 @@ pub fn build_view(messages: &[Message], author_email: &str) -> ThreadView {
                             entry_trailers.push(t.clone());
                             if t.is_approval() {
                                 saw_approval = true;
-                                let (idx, ver, title) = target_info.clone().unwrap_or((0, 1, subject.clone()));
+                                let (idx, ver, title) =
+                                    target_info.clone().unwrap_or((0, 1, subject.clone()));
                                 harvested.push(HarvestedTrailer {
                                     trailer: t,
-                                    given_by: if m.from_name.is_empty() { m.from_email.clone() } else { m.from_name.clone() },
+                                    given_by: if m.from_name.is_empty() {
+                                        m.from_email.clone()
+                                    } else {
+                                        m.from_name.clone()
+                                    },
                                     msgid: m.msgid.clone(),
                                     patch_index: (idx > 0).then_some(idx),
                                     patch_title: title,
@@ -545,7 +665,11 @@ pub fn build_view(messages: &[Message], author_email: &str) -> ThreadView {
                 if !entry_trailers.is_empty() {
                     sig.push(Signal {
                         kind: SignalKind::Approval,
-                        text: entry_trailers.iter().map(|t| t.line()).collect::<Vec<_>>().join(", "),
+                        text: entry_trailers
+                            .iter()
+                            .map(|t| t.line())
+                            .collect::<Vec<_>>()
+                            .join(", "),
                     });
                 }
             }
@@ -553,7 +677,11 @@ pub fn build_view(messages: &[Message], author_email: &str) -> ThreadView {
         entries.push(Entry {
             msgid: m.msgid.clone(),
             parent: m.in_reply_to.clone(),
-            author: if m.from_name.is_empty() { m.from_email.clone() } else { m.from_name.clone() },
+            author: if m.from_name.is_empty() {
+                m.from_email.clone()
+            } else {
+                m.from_name.clone()
+            },
             email: m.from_email.clone(),
             date: m.date.clone(),
             timestamp: m.timestamp,
@@ -579,7 +707,15 @@ pub fn build_view(messages: &[Message], author_email: &str) -> ThreadView {
     if applied {
         status = Status::Applied;
     }
-    ThreadView { root: root_id, subject, entries, trailers: harvested, ci, status, human_replies: human }
+    ThreadView {
+        root: root_id,
+        subject,
+        entries,
+        trailers: harvested,
+        ci,
+        status,
+        human_replies: human,
+    }
 }
 
 #[cfg(test)]
@@ -590,7 +726,12 @@ mod tests {
     #[test]
     fn parses_thread_and_harvests() {
         let msgs = parse_mbox(MBOX);
-        assert_eq!(msgs.len(), 7, "{:#?}", msgs.iter().map(|m| &m.subject).collect::<Vec<_>>());
+        assert_eq!(
+            msgs.len(),
+            7,
+            "{:#?}",
+            msgs.iter().map(|m| &m.subject).collect::<Vec<_>>()
+        );
         let v = build_view(&msgs, "dev@example.org");
         assert_eq!(v.root, "20261128100000.1-dev@example.org");
         assert_eq!(v.subject, "drm/radeon: VCE fixes");
@@ -598,7 +739,11 @@ mod tests {
         assert_eq!(v.trailers.len(), 2, "{:#?}", v.trailers);
         let series = v.trailers.iter().find(|t| t.patch_index.is_none()).unwrap();
         assert_eq!(series.trailer.key, "Reviewed-by");
-        let p2 = v.trailers.iter().find(|t| t.patch_index == Some(2)).unwrap();
+        let p2 = v
+            .trailers
+            .iter()
+            .find(|t| t.patch_index == Some(2))
+            .unwrap();
         assert_eq!(p2.trailer.key, "Acked-by");
         // Bot result parsed into a badge, not counted as review.
         assert_eq!(v.ci.len(), 1);
@@ -606,9 +751,18 @@ mod tests {
         assert_eq!(v.human_replies, 3);
         assert_eq!(v.status, Status::Acked);
         // Inline comment pinned to the hunk.
-        let review = v.entries.iter().find(|e| e.author == "Rita Reviewer").unwrap();
+        let review = v
+            .entries
+            .iter()
+            .find(|e| e.author == "Rita Reviewer")
+            .unwrap();
         let inline = review.blocks.iter().find_map(|b| match b {
-            Block::InlineComment { file, hunk, comment, context } => Some((file, hunk, comment, context)),
+            Block::InlineComment {
+                file,
+                hunk,
+                comment,
+                context,
+            } => Some((file, hunk, comment, context)),
             _ => None,
         });
         let (file, hunk, comment, context) = inline.expect("inline comment");
@@ -616,7 +770,10 @@ mod tests {
         assert!(hunk.as_deref().unwrap().starts_with("@@"));
         assert!(context.contains("radeon_vce_load_fw"));
         assert!(comment.contains("error path"));
-        assert!(review.signals.iter().any(|s| s.kind == SignalKind::Question));
+        assert!(review
+            .signals
+            .iter()
+            .any(|s| s.kind == SignalKind::Question));
         // Signature and "wrote:" lines are gone.
         assert!(!own_text(&review.blocks).contains("wrote:"));
         assert!(!own_text(&review.blocks).contains("Rita's sig"));

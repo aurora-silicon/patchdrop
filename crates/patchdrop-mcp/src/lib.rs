@@ -132,12 +132,16 @@ fn mode(v: &Value) -> Result<Option<Mode>, String> {
 }
 
 fn req_id(v: &Value) -> Result<String, String> {
-    s(v, "submission_id").filter(|x| !x.is_empty()).ok_or_else(|| "submission_id is required".to_string())
+    s(v, "submission_id")
+        .filter(|x| !x.is_empty())
+        .ok_or_else(|| "submission_id is required".to_string())
 }
 
 impl McpServer {
     pub fn new(backend: Arc<dyn Backend>) -> Self {
-        Self { backend: Some(backend) }
+        Self {
+            backend: Some(backend),
+        }
     }
     /// A server with no app behind it (the stdio bridge when PatchDrop isn't running).
     pub fn offline() -> Self {
@@ -151,8 +155,14 @@ impl McpServer {
         let id = id?; // notifications (initialized, cancelled...) need no answer
         let result = match method {
             "initialize" => {
-                let asked = msg["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL_VERSIONS[0]);
-                let v = if PROTOCOL_VERSIONS.contains(&asked) { asked } else { PROTOCOL_VERSIONS[0] };
+                let asked = msg["params"]["protocolVersion"]
+                    .as_str()
+                    .unwrap_or(PROTOCOL_VERSIONS[0]);
+                let v = if PROTOCOL_VERSIONS.contains(&asked) {
+                    asked
+                } else {
+                    PROTOCOL_VERSIONS[0]
+                };
                 Ok(json!({
                     "protocolVersion": v,
                     "capabilities": {"tools": {"listChanged": false}},
@@ -173,7 +183,9 @@ impl McpServer {
         };
         Some(match result {
             Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
-            Err((code, m)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": m}}),
+            Err((code, m)) => {
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": m}})
+            }
         })
     }
 
