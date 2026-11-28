@@ -325,7 +325,8 @@ function preview(r: ApprovalRequest): SendPreview {
     })),
   ];
   const warnings = (s.preflight?.issues ?? []).filter((i) => i.severity === "error").map((i) => i.title);
-  return { request: r, submission: s, rendered: r.kind === "thread_reply" ? [] : rendered, reply: r.kind === "thread_reply" ? s.reply_draft : null, warnings };
+  const blockers = r.kind === "submit_to_maintainers" ? (s.preflight?.blockers ?? []) : [];
+  return { request: r, submission: s, rendered: r.kind === "thread_reply" ? [] : rendered, reply: r.kind === "thread_reply" ? s.reply_draft : null, warnings, blockers };
 }
 
 export async function mockPick(directory: boolean): Promise<string[]> {

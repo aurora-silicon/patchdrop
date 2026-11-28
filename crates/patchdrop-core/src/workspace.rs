@@ -383,13 +383,7 @@ impl Workspace {
                 sub.cover.subject = c.title;
             }
             if !c.message.contains("*** BLURB HERE ***") {
-                sub.cover.body = c
-                    .message
-                    .split("\n\n---")
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
+                sub.cover.body = clean_cover_body(&c.message);
             }
         }
         if sub.cover.subject.is_empty() && parsed.len() > 1 {
@@ -397,6 +391,12 @@ impl Workspace {
                 Some(s) => format!("{s}: "),
                 None => String::new(),
             };
+        }
+        if parsed.len() > 1
+            && !sub.cover.subject.trim().is_empty()
+            && !sub.cover.subject.trim().ends_with(':')
+        {
+            sub.title = sub.cover.subject.clone();
         }
         self.enroll(&sub)?;
         self.refresh_patches(&mut sub)?;
@@ -568,7 +568,10 @@ impl Workspace {
             .enumerate()
             .map(|(i, p)| summarize(p, i as u32 + 1))
             .collect();
-        if let Some(p) = sub.patches.first() {
+        let cover = sub.cover.subject.trim();
+        if sub.patches.len() > 1 && !cover.is_empty() && !cover.ends_with(':') {
+            sub.title = cover.to_string();
+        } else if let Some(p) = sub.patches.first() {
             if sub.patches.len() == 1 || sub.title.is_empty() {
                 sub.title = p.title.clone();
             }
@@ -1026,6 +1029,20 @@ impl Workspace {
     }
 }
 
+/// Strip what `git format-patch --cover-letter` appends (shortlog, diffstat,
+/// base-commit, signature); b4 regenerates those when sending.
+pub fn clean_cover_body(body: &str) -> String {
+    let shortlog = regex::Regex::new(r"^\S.*\(\d+\):$").expect("shortlog");
+    let mut out = Vec::new();
+    for l in body.lines() {
+        if shortlog.is_match(l) || l.starts_with("base-commit:") || l == "-- " || l == "---" {
+            break;
+        }
+        out.push(l);
+    }
+    out.join("\n").trim().to_string()
+}
+
 /// Directories to check out for a set of touched files (plus what the scripts need).
 pub fn sparse_dirs(touched: &[String]) -> Vec<String> {
     let mut dirs: Vec<String> = vec!["scripts".into(), "Documentation/process".into()];
@@ -1089,5 +1106,14 @@ struct RemoveDir(PathBuf);
 impl Drop for RemoveDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    #[test]
+    fn cleans_format_patch_cover() {
+        let b = "Explain it.\n\nMore.\n\nRyan Murray (2):\n  a: b\n  c: d\n\n x.c | 2 +-\n\nbase-commit: abc\n-- \n2.54.0";
+        assert_eq!(super::clean_cover_body(b), "Explain it.\n\nMore.");
     }
 }

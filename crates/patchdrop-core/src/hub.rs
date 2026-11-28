@@ -470,6 +470,9 @@ impl Backend for Hub {
                 s.mode = m;
             }
             if let Some(v) = meta.cover_subject {
+                if s.patches.len() > 1 && !v.trim().is_empty() {
+                    s.title = v.trim().to_string();
+                }
                 s.cover.subject = v;
             }
             if let Some(v) = meta.cover_body {

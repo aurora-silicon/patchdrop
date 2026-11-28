@@ -38,6 +38,12 @@ function Shell() {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
+  // Each view starts at the top.
+  const viewKey = `${view.name}:${"id" in view ? (view.id ?? "") : ""}`;
+  React.useEffect(() => {
+    document.getElementById("main")?.scrollTo({ top: 0 });
+  }, [viewKey]);
+
   const refresh = React.useCallback(async () => setSubs(await api.list()), []);
   const upsert = React.useCallback((s: Submission) => setSubs((xs) => [s, ...xs.filter((x) => x.id !== s.id)]), []);
 

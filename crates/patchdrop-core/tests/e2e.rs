@@ -161,6 +161,30 @@ fn full_lifecycle() {
     assert!(after.versions[0].reflected_at.is_some());
     assert_eq!(after.status, Status::Draft);
 
+    // --- A real submission is refused while checks have blockers
+    hub.with_sub(&sub.id, |_, s| {
+        s.preflight
+            .as_mut()
+            .unwrap()
+            .blockers
+            .push("test blocker".into());
+        Ok(())
+    })
+    .unwrap();
+    let req = hub
+        .request_user_send_approval(&sub.id, SendKind::SubmitToMaintainers, "", "ui")
+        .unwrap();
+    let e = hub
+        .confirm_send(&req.id, &SendSecrets::default())
+        .unwrap_err();
+    assert!(e.to_string().contains("sort out the checks"), "{e}");
+    assert_eq!(smtp.delivered().len(), 1, "nothing sent");
+    hub.with_sub(&sub.id, |_, s| {
+        s.preflight.as_mut().unwrap().blockers.clear();
+        Ok(())
+    })
+    .unwrap();
+
     // --- Real send
     let req = hub
         .request_user_send_approval(&sub.id, SendKind::SubmitToMaintainers, "", "ui")

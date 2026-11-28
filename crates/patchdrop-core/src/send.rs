@@ -79,6 +79,14 @@ pub fn send_series(
         ));
     }
     let kind = req.kind;
+    if kind == SendKind::SubmitToMaintainers {
+        if let Some(pf) = sub.preflight.as_ref().filter(|p| !p.blockers.is_empty()) {
+            return Err(CoreError::Invalid(format!(
+                "Not sent: sort out the checks first.\n- {}",
+                pf.blockers.join("\n- ")
+            )));
+        }
+    }
     let b4 = ws
         .b4
         .as_ref()

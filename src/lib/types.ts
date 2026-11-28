@@ -185,6 +185,7 @@ export interface SendPreview {
   rendered: Rendered[];
   reply?: ReplyDraft | null;
   warnings: string[];
+  blockers?: string[];
 }
 
 export interface SendOutcome {

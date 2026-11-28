@@ -445,6 +445,8 @@ struct SendPreview {
     rendered: Vec<Rendered>,
     reply: Option<ReplyDraft>,
     warnings: Vec<String>,
+    /// Checks that must be sorted out before a real submission (sending is refused).
+    blockers: Vec<String>,
 }
 
 fn preview_of(ctx: &Ctx, req: ApprovalRequest) -> CmdResult<SendPreview> {
@@ -467,7 +469,16 @@ fn preview_of(ctx: &Ctx, req: ApprovalRequest) -> CmdResult<SendPreview> {
                 .collect()
         })
         .unwrap_or_default();
+    let blockers = if req.kind == SendKind::SubmitToMaintainers {
+        sub.preflight
+            .as_ref()
+            .map(|p| p.blockers.clone())
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
     Ok(SendPreview {
+        blockers,
         reply: sub.reply_draft.clone(),
         request: req,
         submission: sub,

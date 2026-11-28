@@ -133,6 +133,15 @@ export function SendModal({ preview, onClose, onSent }: { preview: SendPreview |
           </div>
         )}
 
+        {(preview.blockers?.length ?? 0) > 0 && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/6 p-3 text-sm" data-testid="send-blockers">
+            <div className="mb-1 font-medium text-destructive">Sort these out before submitting:</div>
+            <ul className="list-disc pl-5">
+              {preview.blockers!.map((b) => <li key={b}>{b}</li>)}
+            </ul>
+          </div>
+        )}
+
         {preview.warnings.length > 0 && (
           <div className="flex items-start gap-2 rounded-lg bg-warning/12 p-3 text-sm">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -148,7 +157,7 @@ export function SendModal({ preview, onClose, onSent }: { preview: SendPreview |
           </span>
           <div className="flex gap-2">
             <Button variant="outline" onClick={cancel} disabled={busy}>Cancel</Button>
-            <Button onClick={confirm} disabled={busy} variant={real ? "default" : "secondary"} data-testid="confirm-send">
+            <Button onClick={confirm} disabled={busy || (real && (preview.blockers?.length ?? 0) > 0)} variant={real ? "default" : "secondary"} data-testid="confirm-send">
               <Icon /> {busy ? "Sending…" : c.action}
             </Button>
           </div>
