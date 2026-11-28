@@ -34,3 +34,7 @@ tiny_http = { workspace = true, optional = true }
 tempfile.workspace = true
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
 tiny_http.workspace = true
+
+[[example]]
+name = "mock_icloud"
+required-features = ["testkit"]

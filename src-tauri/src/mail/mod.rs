@@ -93,7 +93,8 @@ impl MailCtx {
             cache: Mutex::new(None),
             gate: ApprovalGate::new(),
             pending: Mutex::new(HashMap::new()),
-            lore: LORE.into(),
+            // A local lore mirror or mock (demos, offline testing); the public one otherwise.
+            lore: std::env::var("PATCHDROP_LORE").unwrap_or_else(|_| LORE.into()),
         })
     }
 
