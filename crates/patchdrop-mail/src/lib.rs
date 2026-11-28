@@ -32,6 +32,8 @@ pub mod send;
 #[cfg(feature = "send")]
 mod smtp;
 pub mod sync;
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
 
 pub use config::{Credential, ImapConfig, Security, SmtpConfig};
 pub use error::{MailError, Result};
@@ -48,6 +50,11 @@ pub const SEND_COMPILED: bool = cfg!(feature = "send");
 )]
 #[doc(hidden)]
 pub struct NoSendWithoutFeature;
+
+#[cfg(test)]
+mod tests_e2e;
+#[cfg(test)]
+mod tests_transport;
 
 #[cfg(test)]
 mod guard_tests {
