@@ -27,6 +27,10 @@ pub mod inbox;
 pub mod lore;
 mod net;
 pub mod netiquette;
+#[cfg(feature = "send")]
+pub mod send;
+#[cfg(feature = "send")]
+mod smtp;
 pub mod sync;
 
 pub use config::{Credential, ImapConfig, Security, SmtpConfig};
@@ -36,3 +40,26 @@ pub use net::cert_sha256;
 /// True when this build can send mail (the `send` feature).
 pub const SEND_COMPILED: bool = cfg!(feature = "send");
 
+// Without the `send` feature the send entry point doesn't exist at all.
+// (This doc test is only generated when the feature is off.)
+#[cfg_attr(
+    not(feature = "send"),
+    doc = "```compile_fail\nlet _ = patchdrop_mail::send::send_reply;\n```"
+)]
+#[doc(hidden)]
+pub struct NoSendWithoutFeature;
+
+#[cfg(test)]
+mod guard_tests {
+    #[test]
+    #[cfg(not(feature = "send"))]
+    fn no_send_code_without_the_feature() {
+        const { assert!(!crate::SEND_COMPILED) };
+    }
+
+    #[test]
+    #[cfg(feature = "send")]
+    fn send_code_with_the_feature() {
+        const { assert!(crate::SEND_COMPILED) };
+    }
+}
