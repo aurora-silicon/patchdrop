@@ -170,7 +170,9 @@ function ThreadPane({ id, onBack }: { id: string; onBack: () => void }) {
   }, [id, toast]);
 
   if (!t) return <div className="py-10"><Spinner label="Opening thread…" /></div>;
-  const lists = [...new Set(t.messages.flatMap((m) => [...m.to, ...m.cc]).filter((a) => /@(vger\.kernel\.org|lists\.|.*\.lists\.)/.test(a) || a.startsWith("patches@")))];
+  // Lists on the message being answered (a series thread can span lists, e.g. a CI bot's own list).
+  const parent = draft ? t.messages.find((m) => m.msgid === draft.in_reply_to) : undefined;
+  const lists = [...new Set((parent ? [...parent.to, ...parent.cc] : []).filter((a) => /@(vger\.kernel\.org|lists\.|.*\.lists\.)/.test(a) || a.startsWith("patches@")))];
   const findings = draft ? checkReply({ ...draft, listsInThread: lists }) : [];
 
   return (

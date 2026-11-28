@@ -68,6 +68,31 @@ fn main() {
         &["vfct-v7@lists.example"],
         "Tested on an R9 390X over Thunderbolt 5 on arm64: the table is found\nand the display lights up.\n\nTested-by: Taylor Tester <taylor@tester.example>\n",
     );
+    // The series as sent earlier (iCloud files it in "Sent Messages").
+    let sent = |id: &str, subj: &str, refs: &[&str], body: &str| {
+        message(
+            id,
+            &me,
+            "Alex Maintainer <alex@maintainer.example>",
+            "amd-gfx@lists.freedesktop.org, dri-devel@lists.freedesktop.org",
+            subj,
+            "Fri, 27 Nov 2026 21:00:00 +0000",
+            refs,
+            body,
+        )
+    };
+    let cover = sent(series, "[PATCH v1 0/4] drm/radeon and amdgpu: fix CPU accesses to VRAM on arm64", &[], "On arm64 hosts, CPU writes into VRAM through a PCIe BAR must use I/O\naccessors; these four places used plain memory operations.\n");
+    let patch1 = sent(p1, "[PATCH v1 1/4] drm/radeon: use I/O accessors for the VCE firmware", &[series], "Use memcpy_toio() for the VCE firmware copy.\n---\n drivers/gpu/drm/radeon/radeon_vce.c | 2 +-\n");
+    let patch2 = sent(
+        p2,
+        "[PATCH v1 2/4] drm/amdgpu: clear the GFX7 HPD EOP buffer with I/O",
+        &[series],
+        "Clear the buffer with memset_io().\n---\n drivers/gpu/drm/amd/amdgpu/gfx_v7_0.c | 2 +-\n",
+    );
+    for m in [&cover, &patch1, &patch2] {
+        imap.add("Sent Messages", m, &["\\Seen"]);
+        lore.add(m);
+    }
     for m in [&review, &lkp, &cirrus] {
         imap.add("INBOX", m, &[]);
     }
