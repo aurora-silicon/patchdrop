@@ -147,6 +147,10 @@ SMTP server and a mock lore/Patchwork. It covers stage, reflect, send, review,
 tag harvest, v2 reroll and a threaded reply. `tests/real_kernel.rs` (ignored by default) stages
 a real series on a real kernel tree and reflects it to a local mock.
 
+Release bundles come from the CI matrix (Linux x86_64/aarch64, macOS
+universal, Windows). Without CI, `packaging/windows-cross.sh` builds the
+Windows installer from Linux in a container (see the header of the script).
+
 ## License
 
 MIT. b4, checkpatch.pl and get_maintainer.pl are separate programs run as
