@@ -5,7 +5,7 @@
 //! * [`cache`]: the encrypted local cache (per folder sync state, messages by
 //!   Message-ID, queued read/unread changes).
 //! * [`sync`]: incremental folder sync and pushing read/unread back.
-//! * `inbox`: classify mail into kernel traffic, thread it (JWZ style) and
+//! * [`inbox`]: classify mail into kernel traffic, thread it (JWZ style) and
 //!   merge IMAP with the lore "virtual inbox" ([`lore`]).
 //! * [`compose`] and [`netiquette`]: replies that are always list-correct, and
 //!   the plain-English check that runs before every send.
@@ -21,6 +21,8 @@ pub mod cache;
 pub mod config;
 pub mod error;
 pub mod imap;
+pub mod inbox;
+pub mod lore;
 mod net;
 pub mod sync;
 
