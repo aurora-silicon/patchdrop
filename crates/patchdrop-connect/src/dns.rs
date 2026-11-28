@@ -83,6 +83,10 @@ impl SystemResolver {
             .map_err(|e| DnsError::Failed(format!("cannot read the system DNS settings: {e}")))?;
         b.options_mut().timeout = Duration::from_secs(5);
         b.options_mut().attempts = 2;
+        // DKIM keys are large TXT answers: ask for big UDP replies and retry
+        // over TCP when a home router truncates or drops them.
+        b.options_mut().edns0 = true;
+        b.options_mut().try_tcp_on_error = true;
         let inner = {
             let _g = rt.enter();
             b.build().map_err(|e| DnsError::Failed(e.to_string()))?

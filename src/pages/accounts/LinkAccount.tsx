@@ -93,8 +93,8 @@ function DeliverabilityView({ d }: { d: Deliverability }) {
       </div>
       <ul className="flex flex-col gap-1">
         {d.checks.map((c) => (
-          <li key={c.name} className="flex gap-2">
-            <Badge variant={c.verdict === "good" ? "success" : c.verdict === "warn" ? "warning" : "destructive"}>{c.name}</Badge>
+          <li key={c.name} className="flex items-start gap-2">
+            <Badge className="mt-0.5 shrink-0" variant={c.verdict === "good" ? "success" : c.verdict === "warn" ? "warning" : "destructive"}>{c.name}</Badge>
             <span>{c.message}</span>
           </li>
         ))}

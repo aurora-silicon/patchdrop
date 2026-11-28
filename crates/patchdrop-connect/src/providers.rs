@@ -210,7 +210,7 @@ pub static PROVIDERS: &[Provider] = &[
         auth: &[AuthKind::AppPassword],
         login: LoginRule::PrimaryAddress,
         app_password_url: Some("https://account.apple.com"),
-        sign_in_hint: "Sign in with your primary iCloud address (for example you@icloud.com) and an app-specific password: go to account.apple.com, then Sign-In and Security > App-Specific Passwords. Your normal Apple Account password will not work.",
+        sign_in_hint: "iCloud needs an app-specific password: go to account.apple.com, then Sign-In and Security > App-Specific Passwords. Your normal Apple Account password will not work.",
         send_as_notes: "You can send as any iCloud alias or iCloud+ custom-domain address on this account, but you always sign in with the primary iCloud address. Pick the address you want people to see as your From address; PatchDrop uses it for Signed-off-by too.",
         spf_includes: &["icloud.com"],
         dkim_selectors: &["sig1"],

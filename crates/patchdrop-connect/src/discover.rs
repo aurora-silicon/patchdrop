@@ -280,7 +280,7 @@ pub fn candidate_from_provider(p: &Provider, email: &str, source: Source) -> Can
         LoginRule::PrimaryAddress => (
             None,
             format!(
-                "Sign in with your primary {} address (for example you@{}), not {email}. You will still send as {email}.",
+                "Sign in with your primary {} address (for example you@{}), not {email}; you still send as {email}.",
                 p.name,
                 p.domains.first().copied().unwrap_or("provider")
             ),

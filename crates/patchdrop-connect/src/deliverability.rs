@@ -288,10 +288,17 @@ pub fn check_domain(from: &str, resolver: &dyn Resolver) -> DeliverabilityReport
     }
     let mut found = Vec::new();
     let mut revoked = Vec::new();
+    // Selectors whose lookup failed (timeout, server error): unknown, not absent.
+    let mut unanswered = Vec::new();
     for sel in &selectors {
         let name = format!("{sel}._domainkey.{domain}");
-        let Ok(recs) = resolver.txt(&name) else {
-            continue;
+        let recs = match resolver.txt(&name) {
+            Ok(r) => r,
+            Err(crate::dns::DnsError::NotFound) => continue,
+            Err(crate::dns::DnsError::Failed(_)) => {
+                unanswered.push(sel.to_string());
+                continue;
+            }
         };
         for r in recs {
             let low = r.replace(' ', "").to_ascii_lowercase();
@@ -323,6 +330,17 @@ pub fn check_domain(from: &str, resolver: &dyn Resolver) -> DeliverabilityReport
                 provider.map(|p| p.name).unwrap_or("Your provider")
             ),
             detail: format!("selectors with keys: {}", found.join(", ")),
+        });
+    } else if found.is_empty()
+        && (expected.iter().any(|e| unanswered.iter().any(|u| u == e))
+            || (expected.is_empty() && !unanswered.is_empty()))
+    {
+        // Don't claim a key is missing when the DNS server never answered.
+        f.push(Finding {
+            check: Check::Dkim,
+            level: Level::Info,
+            message: format!("PatchDrop couldn't check the DKIM key for {domain}: the DNS server didn't answer in time. Send a test to yourself and look for \"dkim=pass\" in the message details."),
+            detail: format!("no answer for: {}", unanswered.iter().map(|s| format!("{s}._domainkey")).collect::<Vec<_>>().join(", ")),
         });
     } else if !expected.is_empty() && !expected.iter().any(|e| found.iter().any(|x| x == e)) {
         let p = provider.map(|p| p.name).unwrap_or("your provider");
@@ -473,6 +491,29 @@ mod tests {
         assert_eq!(rep.overall, Level::Info, "{:#?}", rep.findings);
         assert!(rep.lists[0].message.contains("DKIM signature stays valid"));
         assert!(rep.lists[1].message.contains("via <list>"));
+    }
+
+    #[test]
+    fn dkim_lookup_timeout_is_not_reported_as_missing() {
+        // A home router that drops big TXT answers: the key may well exist.
+        let r = StaticResolver::new()
+            .with_mx("example.dev", 10, "mx01.mail.icloud.com")
+            .with_txt("example.dev", "v=spf1 include:icloud.com ~all")
+            .with_failure("sig1._domainkey.example.dev", "request timed out");
+        let rep = check_domain("jane@example.dev", &r);
+        let dkim: Vec<_> = rep
+            .findings
+            .iter()
+            .filter(|f| f.check == Check::Dkim)
+            .collect();
+        assert_eq!(dkim.len(), 1, "{dkim:#?}");
+        assert_eq!(dkim[0].level, Level::Info);
+        assert!(
+            dkim[0].message.contains("couldn't check"),
+            "{}",
+            dkim[0].message
+        );
+        assert!(!dkim[0].message.contains("couldn't find"));
     }
 
     #[test]
