@@ -89,7 +89,9 @@ mod b64 {
     }
 }
 
-/// The encrypted cache.
+/// The encrypted cache. Methods take `&self` but read-modify-write files:
+/// use one `Cache` per data directory from one thread at a time (the app
+/// wraps it in a `Mutex`).
 pub struct Cache {
     root: PathBuf,
     key: LessSafeKey,

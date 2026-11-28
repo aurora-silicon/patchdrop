@@ -91,6 +91,7 @@ pub fn reply_subject(subject: &str) -> String {
 fn dedup_addrs(v: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     v.into_iter()
+        .map(|a| normalize_recipient(&a).unwrap_or(a))
         .filter(|a| !email_of(a).is_empty() && seen.insert(email_of(a)))
         .collect()
 }
@@ -150,7 +151,7 @@ pub fn reply_to(parent: &Message, from: &Identity, me: &Me, wrap: usize) -> Draf
             .filter(not_me)
             .collect(),
     );
-    let mut cc = dedup_addrs(parent.cc.iter().cloned().filter(not_me).collect());
+    let mut cc = dedup_addrs(parent.cc.iter().filter(|a| not_me(a)).cloned().collect());
     cc.retain(|c| !to.iter().any(|t| email_of(t) == email_of(c)));
     if to.is_empty() && cc.is_empty() {
         // Replying to myself with nobody else on it: keep me.

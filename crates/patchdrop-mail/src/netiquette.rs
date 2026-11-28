@@ -211,7 +211,7 @@ pub fn check(d: &Draft) -> Vec<Finding> {
             "Remove the \"Sent from my ...\" footer; it's noise on a mailing list.",
         ));
     }
-    out.sort_by(|a, b| b.severity.cmp(&a.severity));
+    out.sort_by_key(|f| std::cmp::Reverse(f.severity));
     out
 }
 
@@ -295,7 +295,7 @@ pub fn check_raw(raw: &[u8]) -> Vec<Finding> {
         ));
     }
     out.dedup_by(|a, b| a.code == b.code);
-    out.sort_by(|a, b| b.severity.cmp(&a.severity));
+    out.sort_by_key(|f| std::cmp::Reverse(f.severity));
     out
 }
 

@@ -134,9 +134,15 @@ pub fn imap_date(ts: i64) -> String {
     format!("{}-{}-{}", p[1].trim_start_matches('0'), p[2], p[3])
 }
 
-pub(crate) fn is_icloud(host: &str) -> bool {
+/// iCloud by server name or by the login's domain (icloud.com, me.com, mac.com).
+pub(crate) fn is_icloud(host: &str, login: &str) -> bool {
     let h = host.to_ascii_lowercase();
-    h.ends_with("mail.me.com") || h.ends_with("icloud.com")
+    let l = login.to_ascii_lowercase();
+    h.ends_with("mail.me.com")
+        || h.ends_with("icloud.com")
+        || ["@icloud.com", "@me.com", "@mac.com"]
+            .iter()
+            .any(|d| l.ends_with(d))
 }
 
 /// A logged-in IMAP session.
@@ -655,7 +661,7 @@ fn auth_message(host: &str, login: &str, oauth: bool, detail: &str) -> String {
             "The sign-in for {login} was refused or has expired. Sign in again from Settings > Email. (Server said: {detail})"
         );
     }
-    if is_icloud(host) {
+    if is_icloud(host, login) {
         return format!(
             "iCloud didn't accept the login for {login}. Log in with your primary iCloud address (not an alias or custom-domain address) and an app-specific password from account.apple.com > Sign-In and Security > App-Specific Passwords."
         );

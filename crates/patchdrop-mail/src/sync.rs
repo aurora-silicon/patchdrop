@@ -225,6 +225,11 @@ pub fn sync_folder(
         max_uid = max_uid.max(chunk.iter().copied().max().unwrap_or(0));
     }
 
+    // Everything below UIDNEXT has now been considered (older mail outside
+    // the first-sync window stays out for good).
+    if let Some(next) = sel.uidnext {
+        max_uid = max_uid.max(next.saturating_sub(1));
+    }
     cache.set_folder_state(&FolderState {
         account: account.into(),
         folder: folder.into(),
