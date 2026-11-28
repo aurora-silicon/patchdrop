@@ -17,6 +17,7 @@
 //! Nothing here phones home: the only network peers are the user's own mail
 //! servers and the configured public-inbox (lore.kernel.org by default).
 
+pub mod apply;
 pub mod cache;
 pub mod compose;
 pub mod config;
@@ -34,3 +35,4 @@ pub use net::cert_sha256;
 
 /// True when this build can send mail (the `send` feature).
 pub const SEND_COMPILED: bool = cfg!(feature = "send");
+
