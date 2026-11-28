@@ -276,13 +276,12 @@ impl Hub {
 
     /// Track a submission that was sent before (by Message-ID), e.g. from another machine.
     pub fn import_sent(&self, msgid: &str) -> Result<Submission> {
-        let msgid = msgid
-            .trim()
-            .trim_start_matches('<')
-            .trim_end_matches('>')
-            .trim_start_matches("https://lore.kernel.org/r/")
-            .trim_end_matches('/')
-            .to_string();
+        let msgid = crate::lore::msgid_from_link(msgid);
+        if msgid.is_empty() || !msgid.contains('@') {
+            return Err(CoreError::Invalid(
+                "Paste a lore.kernel.org link to the message (or its Message-ID).".into(),
+            ));
+        }
         let msgs = self.lore.fetch_thread(&msgid)?;
         let root = msgs
             .iter()

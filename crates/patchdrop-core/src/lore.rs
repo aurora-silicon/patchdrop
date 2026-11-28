@@ -79,6 +79,35 @@ pub fn encode_msgid(id: &str) -> String {
     s
 }
 
+/// Message-ID from a lore link (`https://lore.kernel.org/<list or r>/<msgid>/[t.mbox.gz]`),
+/// `<msgid>` or a bare msgid.
+pub fn msgid_from_link(s: &str) -> String {
+    let s = s.trim();
+    let s = match s.find("://") {
+        Some(i) => {
+            let path: Vec<&str> = s[i + 3..].split('/').collect();
+            path.get(2).copied().unwrap_or("")
+        }
+        None => s,
+    };
+    let s = s.trim_start_matches('<').trim_end_matches('>');
+    let mut out = String::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v as char);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoreClient {
     pub base: String,
@@ -201,6 +230,19 @@ mod tests {
             l.thread_url("<a/b@x>"),
             "https://lore.kernel.org/all/a%2Fb@x/t.mbox.gz"
         );
+    }
+
+    #[test]
+    fn links() {
+        assert_eq!(
+            msgid_from_link("https://lore.kernel.org/amd-gfx/20261112-x-v7-0-6@amd.com/"),
+            "20261112-x-v7-0-6@amd.com"
+        );
+        assert_eq!(
+            msgid_from_link("https://lore.kernel.org/r/a%2Fb@x"),
+            "a/b@x"
+        );
+        assert_eq!(msgid_from_link("<a@b>"), "a@b");
     }
 
     #[test]
