@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/patchdrop-core", "crates/patchdrop-mcp", "crates/patchdrop-connect", "src-tauri"]
+members = ["crates/patchdrop-core", "crates/patchdrop-mail", "crates/patchdrop-mcp", "crates/patchdrop-connect", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

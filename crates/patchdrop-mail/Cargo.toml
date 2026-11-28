@@ -1,0 +1,36 @@
+[package]
+name = "patchdrop-mail"
+description = "PatchDrop mail: kernel-focused IMAP inbox, encrypted cache, lore virtual inbox, list-correct replies, guarded SMTP sending"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# The ONLY code in this crate that can make mail leave the machine. Turns on
+# patchdrop-core's send feature too, because every send consumes the core's
+# HumanApproval, which only exists with it. Never enabled by patchdrop-mcp.
+send = ["patchdrop-core/send"]
+# In-process mock IMAP / SMTP / lore servers for tests in other crates.
+testkit = ["dep:rcgen", "dep:tiny_http"]
+
+[dependencies]
+patchdrop-core = { path = "../patchdrop-core", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+regex.workspace = true
+mailparse.workspace = true
+ureq.workspace = true
+flate2.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+ring = "0.17"
+base64 = "0.22"
+rcgen = { version = "0.13", optional = true, default-features = false, features = ["crypto", "ring"] }
+tiny_http = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
+tiny_http.workspace = true
