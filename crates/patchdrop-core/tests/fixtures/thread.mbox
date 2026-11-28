@@ -1,0 +1,129 @@
+From mboxrd@z Thu Jan  1 00:00:00 1970
+From: Example Dev <dev@example.org>
+To: Alex Maintainer <alex@example.org>
+Cc: dri-devel@lists.freedesktop.org
+Subject: [PATCH 0/2] drm/radeon: VCE fixes
+Date: Fri, 28 Nov 2026 10:00:00 +0000
+Message-ID: <20261128100000.1-dev@example.org>
+
+Two fixes for VCE on cold boot.
+
+Example Dev (2):
+  drm/radeon: fix example VCE init
+  drm/radeon: fix example VCE teardown
+
+From mboxrd@z Thu Jan  1 00:00:00 1970
+From: Example Dev <dev@example.org>
+To: Alex Maintainer <alex@example.org>
+Subject: [PATCH 1/2] drm/radeon: fix example VCE init
+Date: Fri, 28 Nov 2026 10:00:01 +0000
+Message-ID: <20261128100000.2-dev@example.org>
+In-Reply-To: <20261128100000.1-dev@example.org>
+References: <20261128100000.1-dev@example.org>
+
+Load the firmware first.
+
+Signed-off-by: Example Dev <dev@example.org>
+---
+diff --git a/drivers/gpu/drm/radeon/radeon_vce.c b/drivers/gpu/drm/radeon/radeon_vce.c
+--- a/drivers/gpu/drm/radeon/radeon_vce.c
++++ b/drivers/gpu/drm/radeon/radeon_vce.c
+@@ -10,7 +10,8 @@ int radeon_vce_init(struct radeon_device *rdev)
+ {
+ 	int r;
+ 
+-	r = radeon_vce_start(rdev);
++	r = radeon_vce_load_fw(rdev);
++	r = r ?: radeon_vce_start(rdev);
+ 	if (r)
+ 		return r;
+
+From mboxrd@z Thu Jan  1 00:00:00 1970
+From: Example Dev <dev@example.org>
+Subject: [PATCH 2/2] drm/radeon: fix example VCE teardown
+Date: Fri, 28 Nov 2026 10:00:02 +0000
+Message-ID: <20261128100000.3-dev@example.org>
+In-Reply-To: <20261128100000.1-dev@example.org>
+References: <20261128100000.1-dev@example.org>
+
+Stop the ring before freeing.
+
+Signed-off-by: Example Dev <dev@example.org>
+---
+diff --git a/drivers/gpu/drm/radeon/radeon_vce.c b/drivers/gpu/drm/radeon/radeon_vce.c
+--- a/drivers/gpu/drm/radeon/radeon_vce.c
++++ b/drivers/gpu/drm/radeon/radeon_vce.c
+@@ -40,3 +40,4 @@ void radeon_vce_fini(struct radeon_device *rdev)
+ {
++	radeon_vce_stop(rdev);
+ 	radeon_bo_unref(&rdev->vce.vcpu_bo);
+
+From mboxrd@z Thu Jan  1 00:00:00 1970
+From: Rita Reviewer <rita@example.org>
+Subject: Re: [PATCH 1/2] drm/radeon: fix example VCE init
+Date: Fri, 28 Nov 2026 12:00:00 +0000
+Message-ID: <rita-1@example.org>
+In-Reply-To: <20261128100000.2-dev@example.org>
+References: <20261128100000.1-dev@example.org> <20261128100000.2-dev@example.org>
+
+On Fri, Nov 28, 2026 at 10:00:01AM +0000, Example Dev wrote:
+> Load the firmware first.
+>
+> Signed-off-by: Example Dev <dev@example.org>
+> ---
+> diff --git a/drivers/gpu/drm/radeon/radeon_vce.c b/drivers/gpu/drm/radeon/radeon_vce.c
+> --- a/drivers/gpu/drm/radeon/radeon_vce.c
+> +++ b/drivers/gpu/drm/radeon/radeon_vce.c
+> @@ -10,7 +10,8 @@ int radeon_vce_init(struct radeon_device *rdev)
+>  {
+>  	int r;
+>  
+> -	r = radeon_vce_start(rdev);
+> +	r = radeon_vce_load_fw(rdev);
+
+What happens on the error path here, is the firmware released when
+radeon_vce_start() fails afterwards?
+
+> +	r = r ?: radeon_vce_start(rdev);
+>  	if (r)
+>  		return r;
+
+-- 
+Rita's sig
+
+From mboxrd@z Thu Jan  1 00:00:00 1970
+From: Alex Maintainer <alex@example.org>
+Subject: Re: [PATCH 0/2] drm/radeon: VCE fixes
+Date: Fri, 28 Nov 2026 13:00:00 +0000
+Message-ID: <alex-1@example.org>
+In-Reply-To: <20261128100000.1-dev@example.org>
+
+On Fri, Nov 28, 2026 at 10:00AM, Example Dev wrote:
+> Two fixes for VCE on cold boot.
+
+Series is
+Reviewed-by: Alex Maintainer <alex@example.org>
+
+From mboxrd@z Thu Jan  1 00:00:00 1970
+From: kernel test robot <lkp@intel.com>
+Subject: Re: [PATCH 2/2] drm/radeon: fix example VCE teardown
+Date: Fri, 28 Nov 2026 14:00:00 +0000
+Message-ID: <lkp-1@intel.com>
+In-Reply-To: <20261128100000.3-dev@example.org>
+
+Hi Example,
+
+kernel test robot noticed the following build warnings:
+
+drivers/gpu/drm/radeon/radeon_vce.c:41: warning: unused variable 'r'
+
+From mboxrd@z Thu Jan  1 00:00:00 1970
+From: Carl Co <carl@example.org>
+Subject: Re: [PATCH 2/2] drm/radeon: fix example VCE teardown
+Date: Fri, 28 Nov 2026 15:00:00 +0000
+Message-ID: <carl-1@example.org>
+In-Reply-To: <20261128100000.3-dev@example.org>
+
+> Stop the ring before freeing.
+
+Acked-by: Carl Co <carl@example.org>

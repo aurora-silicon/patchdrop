@@ -1,0 +1,30 @@
+From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001
+From: Example Dev <dev@example.org>
+Date: Fri, 28 Nov 2026 10:00:00 +0000
+Subject: [PATCH] drm/radeon: fix example VCE init
+
+The VCE block is initialised before its firmware is loaded, which makes
+the first ring test fail on cold boot. Load the firmware first.
+
+Signed-off-by: Example Dev <dev@example.org>
+---
+ drivers/gpu/drm/radeon/radeon_vce.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/radeon/radeon_vce.c b/drivers/gpu/drm/radeon/radeon_vce.c
+index 0123456..89abcde 100644
+--- a/drivers/gpu/drm/radeon/radeon_vce.c
++++ b/drivers/gpu/drm/radeon/radeon_vce.c
+@@ -10,7 +10,8 @@ int radeon_vce_init(struct radeon_device *rdev)
+ {
+ 	int r;
+ 
+-	r = radeon_vce_start(rdev);
++	r = radeon_vce_load_fw(rdev);
++	r = r ?: radeon_vce_start(rdev);
+ 	if (r)
+ 		return r;
+ 	return 0;
+-- 
+2.47.0
+
