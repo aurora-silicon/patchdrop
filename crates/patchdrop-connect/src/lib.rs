@@ -25,20 +25,26 @@
 //! provider the user picked, and the user's own mail servers.
 
 mod autoconfig;
+mod cert;
 pub mod deliverability;
 pub mod discover;
 pub mod dns;
 pub mod http;
 pub mod model;
 pub mod oauth;
+pub mod probe;
 pub mod providers;
 pub mod secret;
+mod tls;
+mod wire;
 
+pub use cert::CertInfo;
 pub use deliverability::{check_domain, DeliverabilityReport};
 pub use discover::{discover, Candidate, Confidence, Discovery, DiscoveryOptions, Source};
 pub use dns::{Resolver, StaticResolver, SystemResolver};
 pub use http::{Fetcher, UreqFetcher};
 pub use model::{Account, AuthMethod, Endpoint, OAuthProvider, Security, SendAs, SendAsKind};
+pub use probe::{probe_imap, probe_smtp, Credential, ProbeOptions, ProbeReport};
 
 pub use providers::Provider;
 pub use secret::Secret;
