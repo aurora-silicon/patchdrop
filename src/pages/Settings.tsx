@@ -47,8 +47,29 @@ export function Settings({ state, onChange, dark, setDark }: { state: AppState; 
             {t.kind === "web_relay" ? "kernel.org web relay" : t.kind === "smtp" ? `${t.server}:${t.port}` : "not connected"}
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <Button variant="outline" onClick={() => run(() => api.forgetAccount(), "Account removed from this computer.")}>
+        <CardContent className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1 rounded-lg border p-3" data-testid="patatt-setting">
+            <div className="flex items-start gap-2.5">
+              <input
+                id="patatt-signing"
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]"
+                checked={state.patatt_signing}
+                disabled={t.kind !== "smtp"}
+                onChange={(e) => run(() => api.setPatattSigning(e.target.checked), e.target.checked ? "Your patches will carry a patatt signature." : "patatt signing is off.")}
+                aria-describedby="patatt-hint"
+              />
+              <label htmlFor="patatt-signing" className="text-sm font-medium">
+                Cryptographic signature (patatt), separate from your sign-off
+              </label>
+            </div>
+            <p id="patatt-hint" className="text-xs text-muted-foreground">
+              {t.kind === "web_relay"
+                ? "Always on with the kernel.org web relay: it is how the relay knows the mail is from you. The key stays in your keychain."
+                : "Optional. Adds a signature header that proves the email came from you. It does not replace your Signed-off-by (DCO) line, which you certify for each version when you send. The key stays in your keychain."}
+            </p>
+          </div>
+          <Button className="w-fit" variant="outline" onClick={() => run(() => api.forgetAccount(), "Account removed from this computer.")}>
             Disconnect and remove saved passwords
           </Button>
         </CardContent>

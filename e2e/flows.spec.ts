@@ -36,10 +36,73 @@ test("drop, check, send a test to myself; real submit needs the click", async ({
   await expect(page.getByText(/Test sent to dev@example.org/)).toBeVisible();
   expect((await sent(page)).map((s) => s.kind)).toEqual(["test_to_myself"]);
 
+  // A real submission needs the human's DCO certification first.
+  await expect(page.getByTestId("send-real")).toBeDisabled();
+  await page.getByLabel("I certify the Developer Certificate of Origin 1.1 for these patches").check();
+  await page.getByTestId("dco-certify").click();
+  await expect(page.getByTestId("dco-certified")).toContainText("Certified for v1 by Example Dev <dev@example.org>");
+  await expect(page.getByTestId("send-real")).toBeEnabled();
   await page.getByTestId("send-real").click();
   await expect(modal).toContainText("Will be delivered to");
   await modal.getByRole("button", { name: "Cancel" }).click();
   expect((await sent(page)).map((s) => s.kind)).toEqual(["test_to_myself"]);
+});
+
+test("sign-off (DCO): send stays disabled until the human ticks, and nothing else signs off", async ({ page }) => {
+  await page.goto("/?onboarded=1");
+  await page.getByRole("button", { name: "Pick a branch" }).click();
+  await page.getByRole("button", { name: "egpu-radeon-vce" }).click();
+  const step = page.getByTestId("dco-step");
+  await expect(step.getByRole("region", { name: /Developer Certificate of Origin 1.1/ })).toContainText("(d) I understand and agree that this project and the contribution");
+  await expect(step.getByTestId("dco-signoff-line")).toHaveText("Signed-off-by: Example Dev <dev@example.org>");
+  await expect(step.getByTestId("dco-patch")).toContainText("Sign-off missing");
+  await expect(step.getByTestId("dco-patch")).toContainText("From: Ann Author <ann@example.org> will be kept");
+  await expect(page.getByTestId("checks")).toContainText("DCO not certified yet for v1");
+  await expect(page.getByTestId("send-real")).toBeDisabled();
+  await expect(step.getByTestId("dco-certify")).toBeDisabled();
+
+  const axe = await new AxeBuilder({ page }).include('[data-testid="dco-step"]').withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`)).toEqual([]);
+
+  const sobs = () => page.evaluate(() => (window as any).__patchdropMock.db.subs[0].patches[0].signed_off_by as string[]);
+  // Re-running checks, editing notes and an AI send request don't sign anything.
+  await page.getByRole("button", { name: "Re-run" }).click();
+  await page.getByLabel("How you tested it").fill("Booted on an eGPU.");
+  await page.getByLabel("How you tested it").blur();
+  const id = await page.evaluate(() => (window as any).__patchdropMock.db.subs[0].id as string);
+  await page.evaluate((sid) => (window as any).__patchdropMock.simulateMcpApproval(sid, "submit_to_maintainers"), id);
+  const modal = page.getByTestId("send-modal");
+  await expect(modal.getByTestId("ai-request-banner")).toBeVisible();
+  await expect(modal).toContainText("DCO not certified yet for v1");
+  await expect(modal.getByTestId("confirm-send")).toBeDisabled();
+  // Even a direct confirm of that request is refused by the backend.
+  const forced = await page.evaluate(async () => {
+    const mock = (window as any).__patchdropMock;
+    const [requestId] = [...mock.db.approvals.keys()];
+    const m = await import("/src/lib/mock.ts");
+    try {
+      await m.mockInvoke("confirm_send", { requestId });
+      return "sent";
+    } catch (e) {
+      return String(e);
+    }
+  });
+  expect(forced).toContain("Not sent: sort out the checks first");
+  expect(await sent(page)).toHaveLength(0);
+  expect(await sobs()).toEqual(["Ann Author <ann@example.org>"]);
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  await expect(modal).toBeHidden();
+
+  // The tick, then the button: the only way a sign-off is added.
+  await step.getByTestId("dco-tick").focus();
+  await page.keyboard.press("Space");
+  await expect(step.getByTestId("dco-tick")).toBeChecked();
+  await expect(step.getByTestId("dco-certify")).toBeEnabled();
+  await step.getByTestId("dco-certify").click();
+  await expect(step.getByTestId("dco-certified")).toBeVisible();
+  await expect(step.getByTestId("dco-patch")).toContainText("Signed");
+  expect(await sobs()).toEqual(["Ann Author <ann@example.org>", "Example Dev <dev@example.org>"]);
+  await expect(page.getByTestId("send-real")).toBeEnabled();
 });
 
 test("an AI request opens the modal and sends nothing without a click", async ({ page }) => {
@@ -96,6 +159,19 @@ test("submissions, chat thread, reply and one-click v2", async ({ page }) => {
   await expect(page.getByText("What changed since v1")).toBeVisible();
   await expect(page.getByText(/Changes in v2:/)).toBeVisible();
   await expect(page.getByText("RFC PATCH v2")).toBeVisible();
+  // v2 needs a fresh sign-off.
+  await expect(page.getByTestId("dco-tick")).not.toBeChecked();
+  await expect(page.getByTestId("checks")).toContainText("every new version needs a fresh sign-off");
+  await expect(page.getByTestId("send-real")).toBeDisabled();
+});
+
+test("settings: patatt signing is labelled separately from the sign-off", async ({ page }) => {
+  await page.goto("/?onboarded=1");
+  await page.getByRole("button", { name: "dev@example.org" }).click();
+  const box = page.getByLabel("Cryptographic signature (patatt), separate from your sign-off");
+  await expect(box).toBeChecked();
+  await expect(box).toBeDisabled();
+  await expect(page.getByTestId("patatt-setting")).toContainText("Always on with the kernel.org web relay");
 });
 
 for (const path of ["/", "/?onboarded=1"]) {

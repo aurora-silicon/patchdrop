@@ -5,6 +5,7 @@
 import type {
   AppState,
   ApprovalRequest,
+  DcoStatus,
   Discussion,
   Entry,
   Recipient,
@@ -15,6 +16,7 @@ import type {
   UiEvent,
 } from "./types";
 import { wrap75 } from "./utils";
+import { DCO_VERSION } from "./dco";
 
 const now = () => Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -115,7 +117,58 @@ function base(id: string, title: string): Submission {
     changelog: "",
     range_diff: null,
     last_actor: "ui",
+    dco_certifications: [],
   };
+}
+
+const emailOf = (a: string) => (a.match(/<([^>]+)>/)?.[1] ?? a).trim().toLowerCase();
+const isDcoBlocker = (b: string) => b.includes("sign-off") || b.startsWith("DCO not certified") || b.includes("who hasn't signed off");
+
+/** Mirrors dco::status + dco::blockers in the core: sign-off state for the current From identity. */
+function refreshDco(s: Submission) {
+  if (s.status !== "draft" || !s.preflight) return;
+  const { name, email } = db.state.identity;
+  const me = email.trim().toLowerCase();
+  const line = `Signed-off-by: ${name} <${email}>`;
+  const patches = s.patches.map((p) => {
+    const sobs = p.signed_off_by.map(emailOf);
+    const author = emailOf(p.author);
+    const sender_signed = !!me && sobs.includes(me);
+    const author_differs = !!author && author !== me;
+    const author_signed = !author || sobs.includes(author);
+    return {
+      index: p.index,
+      title: p.title,
+      author: p.author,
+      signoffs: [...p.signed_off_by],
+      sender_signed,
+      author_signed,
+      author_differs,
+      sender_last: !sobs.length || sobs[sobs.length - 1] === me,
+      state: (author_differs && !author_signed ? "author_unsigned" : sender_signed ? "signed" : "missing") as DcoStatus["patches"][number]["state"],
+    };
+  });
+  const cert = (s.dco_certifications ?? []).find((c) => c.version === s.version && c.email.toLowerCase() === me && c.dco_version === DCO_VERSION) ?? null;
+  const certified = !!cert && patches.every((p) => p.state === "signed");
+  const blockers = s.preflight.blockers.filter((b) => !isDcoBlocker(b));
+  if (me) {
+    for (const p of patches) {
+      if (p.state === "author_unsigned")
+        blockers.push(`Patch ${p.index} ("${p.title}") was written by ${p.author}, who hasn't signed off. Their Signed-off-by has to come first, and only they can add it: ask them for it.`);
+      if (p.state === "missing")
+        blockers.push(`Patch ${p.index} ("${p.title}") doesn't have your sign-off yet. Certify the Developer Certificate of Origin in the Sign-off step and PatchDrop adds '${line}'.`);
+    }
+    if (!certified) {
+      const fresh = (s.dco_certifications ?? []).some((c) => c.version < s.version) || s.versions.some((v) => v.version < s.version && v.sent_at);
+      blockers.push(
+        `DCO not certified yet for v${s.version}${fresh ? ": every new version needs a fresh sign-off" : ""}. Read the Developer Certificate of Origin in the Sign-off step, tick the box and click Certify.`,
+      );
+    }
+  }
+  s.preflight.dco = { dco_version: DCO_VERSION, signer: `${name} <${email}>`, signoff_line: line, version: s.version, certified, certification: certified ? cert : null, patches };
+  s.preflight.blockers = blockers;
+  s.preflight.ok = blockers.length === 0;
+  s.preflight.summary = blockers.length ? `${blockers.length} thing${blockers.length === 1 ? "" : "s"} to sort out before sending.` : "1 suggestion (optional).";
 }
 
 function seed(): Submission[] {
@@ -272,6 +325,7 @@ const db = {
       claude_desktop: '{\n  "mcpServers": {\n    "patchdrop": { "command": "/usr/bin/patchdrop-mcp" }\n  }\n}',
     },
     version: "0.1.0",
+    patatt_signing: false,
   } as AppState,
   subs: seed(),
   approvals: new Map<string, ApprovalRequest>(),
@@ -284,6 +338,7 @@ if (typeof window !== "undefined") {
   if (p.get("onboarded") === "1") {
     db.state.identity = { name: "Example Dev", email: "dev@example.org", transport: { kind: "web_relay", endpoint: "https://lkml.kernel.org/_b4_submit", verified: true } };
     db.state.kernel_tree = "/home/dev/src/linux";
+    db.state.patatt_signing = true; // the kernel.org relay always signs
   }
   (window as unknown as { __patchdropMock: unknown }).__patchdropMock = {
     db,
@@ -335,6 +390,7 @@ export async function mockPick(directory: boolean): Promise<string[]> {
 
 export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
   await new Promise((r) => setTimeout(r, 120));
+  db.subs.forEach(refreshDco);
   const id = a.id as string;
   const out = ((): unknown => {
     switch (cmd) {
@@ -348,6 +404,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         return ["egpu-radeon-vce", "egpu-amdgpu-gfx7", "cs42l84-resume", "master"];
       case "start_web_relay":
         db.state.identity = { name: a.name as string, email: a.email as string, transport: { kind: "web_relay", endpoint: "https://lkml.kernel.org/_b4_submit", verified: false } };
+        db.state.patatt_signing = true;
         db.relayPending = true;
         return db.state;
       case "verify_web_relay":
@@ -362,10 +419,22 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
       }
       case "forget_account":
         db.state.identity = { name: "", email: "", transport: { kind: "none" } };
+        db.state.patatt_signing = false;
+        return db.state;
+      case "set_patatt_signing":
+        db.state.patatt_signing = db.state.identity.transport.kind === "web_relay" ? true : (a.enabled as boolean);
         return db.state;
       case "stage": {
+        const req = a.req as { mode: "patch" | "rfc"; branch?: string };
         const s = base(`drm-radeon-new-${Math.random().toString(36).slice(2, 7)}`, "drm/radeon: load VCE firmware before starting the ring");
-        s.mode = ((a.req as { mode: "patch" | "rfc" }).mode ?? "patch");
+        s.mode = req.mode ?? "patch";
+        if (req.branch) {
+          // Someone else's patch on a branch: their authorship and sign-off only.
+          const ann = "Ann Author <ann@example.org>";
+          s.patches[0].author = ann;
+          s.patches[0].signed_off_by = [ann];
+          s.patches[0].message = s.patches[0].message.replace(/Signed-off-by: .*$/m, `Signed-off-by: ${ann}`);
+        }
         s.created = s.updated = now();
         db.subs.unshift(s);
         return s;
@@ -401,13 +470,30 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         s.recipients.push({ name: "", email: addr, kind: addr.includes("lists") ? "list" : "person", field: a.field as "to" | "cc", reason: "Added by you", removed: false });
         return s;
       }
-      case "add_signoff": {
+      case "certify_dco": {
+        // The Sign-off step's button, after the human's tick. The only place the mock adds a Signed-off-by.
         const s = get(id);
-        s.patches.forEach((p) => p.signed_off_by.push("Example Dev <dev@example.org>"));
-        if (s.preflight) {
-          s.preflight.blockers = s.preflight.blockers.filter((b) => !b.includes("sign-off"));
-          s.preflight.ok = s.preflight.blockers.length === 0;
-        }
+        const req = a.req as { version: number; dco_version: string; certified: boolean };
+        if (req.certified !== true) throw "Tick the box to certify the Developer Certificate of Origin first.";
+        if (req.dco_version !== DCO_VERSION) throw `PatchDrop asks you to certify DCO ${DCO_VERSION}; reload the Sign-off step.`;
+        if (req.version !== s.version) throw `This series is now v${s.version}. Review it and certify the DCO again.`;
+        const { name, email } = db.state.identity;
+        if (!name.trim() || !email.includes("@")) throw "Add your real name and email under Settings first; they go in your sign-off.";
+        refreshDco(s);
+        if (s.preflight?.dco?.patches.some((p) => p.state === "author_unsigned")) throw "Not certified: a patch's author hasn't signed off. Their Signed-off-by has to come first; ask them for it.";
+        const me = email.toLowerCase();
+        const added: number[] = [];
+        s.patches.forEach((p) => {
+          if (p.signed_off_by.some((x) => emailOf(x) === me)) return;
+          p.signed_off_by.push(`${name} <${email}>`);
+          p.message = `${p.message.trimEnd()}\nSigned-off-by: ${name} <${email}>`;
+          added.push(p.index);
+        });
+        s.dco_certifications = [
+          ...(s.dco_certifications ?? []).filter((c) => c.version !== s.version),
+          { name, email, dco_version: DCO_VERSION, certified_at: now(), version: s.version, tip: `mock-v${s.version}`, added_to: added },
+        ];
+        s.last_actor = "ui";
         return s;
       }
       case "discard":
@@ -427,6 +513,11 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         if (!r) throw "This send request has already been used or cancelled.";
         db.approvals.delete(r.id);
         const s = get(r.submission_id);
+        if (r.kind === "submit_to_maintainers") {
+          // Like the core: refused while checks (including the human's DCO certification) are open.
+          refreshDco(s);
+          if (s.preflight?.blockers.length) throw `Not sent: sort out the checks first.\n- ${s.preflight.blockers.join("\n- ")}`;
+        }
         (window as unknown as { __patchdropMock: { sent: unknown[] } }).__patchdropMock.sent.push({ kind: r.kind, id: s.id });
         if (r.kind === "test_to_myself") {
           const v = s.versions.find((x) => x.version === s.version);
@@ -515,5 +606,6 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, unknown>): Pr
         throw `mock: unknown command ${cmd}`;
     }
   })();
+  db.subs.forEach(refreshDco);
   return structuredClone(out) as T;
 }

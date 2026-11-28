@@ -37,6 +37,7 @@ export const api = {
   verifyWebRelay: (code: string) => call<AppState>("verify_web_relay", { code }),
   saveSmtp: (setup: SmtpSetup) => call<AppState>("save_smtp", { setup }),
   forgetAccount: () => call<AppState>("forget_account"),
+  setPatattSigning: (enabled: boolean) => call<AppState>("set_patatt_signing", { enabled }),
 
   stage: (req: { paths?: string[]; branch?: string; mode: Mode }) => call<Submission>("stage", { req }),
   list: () => call<Submission[]>("list_submissions"),
@@ -47,7 +48,8 @@ export const api = {
     call<Submission>("set_recipient", { id, email, removed: patch.removed ?? null, field: patch.field ?? null }),
   addRecipient: (id: string, address: string, field: Recipient["field"]) => call<Submission>("add_recipient", { id, address, field }),
   rerunChecks: (id: string) => call<Submission>("rerun_preflight", { id }),
-  addSignoff: (id: string) => call<Submission>("add_signoff", { id }),
+  /** The Sign-off (DCO) step's button. Only called after the human ticked the certification box. */
+  certifyDco: (id: string, req: { version: number; dco_version: string; certified: true }) => call<Submission>("certify_dco", { id, req }),
   discard: (id: string) => call<void>("discard", { id }),
 
   prepareSend: (id: string, kind: SendKind) => call<SendPreview>("prepare_send", { id, kind }),

@@ -162,8 +162,9 @@ function Shell() {
         {view.name === "compose" &&
           (current && current.status === "draft" ? (
             <Composer
-              key={current.id}
+              key={`${current.id}-v${current.version}`}
               sub={current}
+              signer={{ name: state.identity.name, email: state.identity.email }}
               onChange={upsert}
               onSend={setModal}
               onDiscard={async () => {

@@ -25,6 +25,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Tooltip } from "@/components/ui/tooltip";
 import { DiffView, Spinner, useToast } from "@/components/common";
 import { RecipientPills } from "@/components/RecipientPills";
+import { DcoStep, dcoStatusOf } from "@/components/DcoStep";
 import { api, errorText, onFileDrop, pickPaths } from "@/lib/api";
 import type { Mode, SendKind, SendPreview, Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -160,7 +161,20 @@ function Section({ title, icon, children, right }: { title: string; icon: React.
   );
 }
 
-export function Composer({ sub, onChange, onSend, onDiscard }: { sub: Submission; onChange: (s: Submission) => void; onSend: (p: SendPreview) => void; onDiscard: () => void }) {
+export function Composer({
+  sub,
+  signer,
+  onChange,
+  onSend,
+  onDiscard,
+}: {
+  sub: Submission;
+  /** The From identity; the DCO sign-off uses it. */
+  signer: { name: string; email: string };
+  onChange: (s: Submission) => void;
+  onSend: (p: SendPreview) => void;
+  onDiscard: () => void;
+}) {
   const toast = useToast();
   const [open, setOpen] = React.useState<number | null>(sub.patches.length === 1 ? 1 : null);
   const [subject, setSubject] = React.useState(sub.cover.subject);
@@ -205,6 +219,8 @@ export function Composer({ sub, onChange, onSend, onDiscard }: { sub: Submission
   const reflected = sub.versions.find((v) => v.version === sub.version)?.reflected_at;
   const errors = pf?.issues.filter((i) => i.severity === "error" && !i.autofixable) ?? [];
   const tips = pf?.issues.filter((i) => !(i.severity === "error" && !i.autofixable)) ?? [];
+  const dcoCertified = dcoStatusOf(sub, signer).certified;
+  const canSubmit = !!pf?.ok && dcoCertified;
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-5 py-6">
@@ -267,11 +283,6 @@ export function Composer({ sub, onChange, onSend, onDiscard }: { sub: Submission
             {pf.blockers.map((b, i) => (
               <div key={i} className="flex items-start justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
                 <span>{b}</span>
-                {b.includes("sign-off") && (
-                  <Button size="sm" onClick={() => act("Adding your sign-off…", () => api.addSignoff(sub.id))}>
-                    <PenLine /> Add my sign-off
-                  </Button>
-                )}
               </div>
             ))}
             {errors.map((i, n) => (
@@ -368,6 +379,8 @@ export function Composer({ sub, onChange, onSend, onDiscard }: { sub: Submission
         </div>
       </Section>
 
+      <DcoStep sub={sub} signer={signer} onChange={onChange} />
+
       <div className="sticky bottom-0 -mx-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/95 p-3 shadow-lg backdrop-blur">
         <div className="text-sm text-muted-foreground">
           {busy ? <Spinner label={busy} /> : reflected ? <span className="flex items-center gap-1.5"><CheckCircle2 className="size-4 text-success" aria-hidden /> Test sent. Check how it looks in your inbox.</span> : "Tip: send a test to yourself first."}
@@ -376,9 +389,9 @@ export function Composer({ sub, onChange, onSend, onDiscard }: { sub: Submission
           <Button variant="secondary" onClick={() => send("test_to_myself")} disabled={!!busy} data-testid="send-test">
             <FlaskConical /> Send Test to Myself
           </Button>
-          <Tooltip content={!pf?.ok ? "Sort out the items in Checks first." : undefined}>
+          <Tooltip content={!dcoCertified ? "Certify the Developer Certificate of Origin in the Sign-off step first." : !pf?.ok ? "Sort out the items in Checks first." : undefined}>
             <span>
-              <Button onClick={() => send("submit_to_maintainers")} disabled={!!busy || !pf?.ok} data-testid="send-real">
+              <Button onClick={() => send("submit_to_maintainers")} disabled={!!busy || !canSubmit} data-testid="send-real">
                 <Send /> Submit to Maintainers
               </Button>
             </span>

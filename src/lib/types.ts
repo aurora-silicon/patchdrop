@@ -55,6 +55,42 @@ export interface Preflight {
   blockers: string[];
   autofixes: string[];
   ran_at: number;
+  dco?: DcoStatus | null;
+}
+
+/** What the human certified (crates/patchdrop-core/src/dco.rs). */
+export interface DcoCertification {
+  name: string;
+  email: string;
+  dco_version: string;
+  certified_at: number;
+  version: number;
+  tip: string;
+  added_to: number[];
+}
+
+export type PatchDcoState = "signed" | "missing" | "author_unsigned";
+
+export interface PatchDco {
+  index: number;
+  title: string;
+  author: string;
+  signoffs: string[];
+  sender_signed: boolean;
+  author_signed: boolean;
+  author_differs: boolean;
+  sender_last: boolean;
+  state: PatchDcoState;
+}
+
+export interface DcoStatus {
+  dco_version: string;
+  signer: string;
+  signoff_line: string;
+  version: number;
+  certified: boolean;
+  certification?: DcoCertification | null;
+  patches: PatchDco[];
 }
 
 export interface SentVersion {
@@ -118,6 +154,7 @@ export interface Submission {
   changelog: string;
   range_diff?: string | null;
   last_actor: string;
+  dco_certifications?: DcoCertification[];
 }
 
 export type Block =
@@ -218,6 +255,8 @@ export interface EngineStatus {
 export interface AppState {
   identity: Identity;
   kernel_tree?: string | null;
+  /** patatt signing is on (always with the kernel.org relay; opt-in otherwise). */
+  patatt_signing: boolean;
   engine: EngineStatus;
   mcp: { url?: string | null; stdio_command: string; claude_code: string; claude_desktop: string };
   version: string;
