@@ -210,7 +210,7 @@ function Shell() {
           />
         )}
         {view.name === "inbox" && <InboxPage key={inboxKey} hasAccount={mailAccounts.length > 0} onConnect={() => setView({ name: "accounts" })} />}
-        {view.name === "accounts" && <Accounts name={state.identity.name} email={state.identity.email} onUseRelay={() => setView({ name: "onboarding" })} onChange={setMailAccounts} />}
+        {view.name === "accounts" && <Accounts name={state.identity.name} email={state.identity.email} onUseRelay={() => setView({ name: "onboarding" })} onChange={(a) => { setMailAccounts(a); api.appState().then(setState).catch(() => {}); }} />}
         {view.name === "settings" && <Settings state={state} onChange={setState} dark={dark} setDark={setDark} />}
       </main>
 

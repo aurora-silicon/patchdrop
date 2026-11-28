@@ -389,9 +389,14 @@ impl Inbox {
                     .map(|i| i.category)
                     .max()
                     .unwrap_or(Category::Other);
-                // A thread started by me with replies is a reply to my submission.
+                // A thread started by me with replies is a reply to my submission,
+                // also for a series sent outside PatchDrop (found in my Sent folder or on lore).
+                let mine = me.submitted(&root)
+                    || messages
+                        .get(&root)
+                        .is_some_and(|r| r.from_me && is_patch_subject(&r.message.subject));
                 let category = if category < Category::ReplyToMySubmission
-                    && me.submitted(&root)
+                    && mine
                     && items.iter().any(|i| !i.from_me && i.bot.is_none())
                 {
                     Category::ReplyToMySubmission
@@ -617,6 +622,49 @@ mod tests {
         );
         assert!(Category::Other.hidden_by_default());
         assert!(!Category::Bot.hidden_by_default());
+    }
+
+    #[test]
+    fn replies_to_my_own_series_sent_elsewhere() {
+        use crate::cache::CachedMessage;
+        let c = |id: &str, raw: Vec<u8>| CachedMessage {
+            msgid: id.into(),
+            raw,
+            seen: false,
+            locations: vec![],
+            from_lore: true,
+            added: 0,
+        };
+        let me = Me {
+            addresses: vec!["dev@kernel.example".into()],
+            submissions: Default::default(),
+        };
+        let cover = crate::testkit::message(
+            "cover@kernel.example",
+            "Dev <dev@kernel.example>",
+            "maint@x.org",
+            "linux-foo@vger.kernel.org",
+            "[PATCH 0/2] foo: fix bar",
+            "Fri, 27 Nov 2026 10:00:00 +0000",
+            &[],
+            "cover\n",
+        );
+        let review = crate::testkit::message(
+            "rev@x.org",
+            "Maint <maint@x.org>",
+            "dev@kernel.example",
+            "linux-foo@vger.kernel.org",
+            "Re: [PATCH 0/2] foo: fix bar",
+            "Fri, 27 Nov 2026 11:00:00 +0000",
+            &["cover@kernel.example"],
+            "Looks fine.\n",
+        );
+        let inbox = Inbox::build(
+            &[c("cover@kernel.example", cover), c("rev@x.org", review)],
+            &me,
+        );
+        assert_eq!(inbox.threads.len(), 1);
+        assert_eq!(inbox.threads[0].category, Category::ReplyToMySubmission);
     }
 
     #[test]
