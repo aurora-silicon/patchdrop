@@ -24,14 +24,24 @@
 //! listed in [`discover::DiscoveryUrls`], the token endpoints of the OAuth
 //! provider the user picked, and the user's own mail servers.
 
+mod autoconfig;
+pub mod deliverability;
+pub mod discover;
 pub mod dns;
+pub mod http;
 pub mod model;
+pub mod oauth;
 pub mod providers;
+pub mod secret;
 
+pub use deliverability::{check_domain, DeliverabilityReport};
+pub use discover::{discover, Candidate, Confidence, Discovery, DiscoveryOptions, Source};
 pub use dns::{Resolver, StaticResolver, SystemResolver};
+pub use http::{Fetcher, UreqFetcher};
 pub use model::{Account, AuthMethod, Endpoint, OAuthProvider, Security, SendAs, SendAsKind};
 
 pub use providers::Provider;
+pub use secret::Secret;
 
 /// The domain part of an address, lower-cased, without a trailing dot.
 /// `None` if the address has no `@` or an empty domain.
