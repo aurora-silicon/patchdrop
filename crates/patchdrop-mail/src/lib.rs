@@ -18,12 +18,14 @@
 //! servers and the configured public-inbox (lore.kernel.org by default).
 
 pub mod cache;
+pub mod compose;
 pub mod config;
 pub mod error;
 pub mod imap;
 pub mod inbox;
 pub mod lore;
 mod net;
+pub mod netiquette;
 pub mod sync;
 
 pub use config::{Credential, ImapConfig, Security, SmtpConfig};
