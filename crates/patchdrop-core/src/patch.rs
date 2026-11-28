@@ -279,6 +279,30 @@ pub fn add_trailers_to_message(message: &str, add: &[Trailer]) -> String {
     out
 }
 
+/// Append the sender's `Signed-off-by: <value>` as the LAST trailer: the chain
+/// runs author first, sender last. Existing trailers (other sign-offs,
+/// Reviewed-by, Link, ...) are never reordered, and nothing is added if that
+/// email already signed off.
+pub fn append_signoff(message: &str, value: &str) -> String {
+    let email = crate::workspace::email_of(value);
+    let block = trailer_block(message);
+    let already = block
+        .iter()
+        .filter_map(|l| parse_trailer(l))
+        .any(|t| t.key == "Signed-off-by" && crate::workspace::email_of(&t.value) == email);
+    if already {
+        return message.to_string();
+    }
+    let mut out = message.trim_end().to_string();
+    if !out.is_empty() {
+        out.push_str(if block.is_empty() { "\n\n" } else { "\n" });
+    }
+    out.push_str("Signed-off-by: ");
+    out.push_str(value.trim());
+    out.push('\n');
+    out
+}
+
 static FILE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^diff --git a/(\S+) b/(\S+)").expect("file regex"));
 
@@ -556,6 +580,33 @@ mod tests {
         assert_eq!(
             out,
             "Fix it.\n\nFixes: abc (\"x\")\nReviewed-by: R <r@x>\nSigned-off-by: A <a@x>\n"
+        );
+    }
+
+    #[test]
+    fn sender_signoff_goes_last_once() {
+        let me = "Example Dev <dev@example.org>";
+        // Someone else's patch: author first, other trailers untouched, sender last.
+        let msg = "Fix it.\n\nSigned-off-by: Ann Author <ann@example.org>\nReviewed-by: R <r@x>\nLink: https://lore.kernel.org/r/1@x";
+        assert_eq!(
+            append_signoff(msg, me),
+            "Fix it.\n\nSigned-off-by: Ann Author <ann@example.org>\nReviewed-by: R <r@x>\nLink: https://lore.kernel.org/r/1@x\nSigned-off-by: Example Dev <dev@example.org>\n"
+        );
+        // No trailers yet: a new paragraph.
+        assert_eq!(
+            append_signoff("Fix it.\n\nLonger text.", me),
+            "Fix it.\n\nLonger text.\n\nSigned-off-by: Example Dev <dev@example.org>\n"
+        );
+        // Already signed (any position, any case): unchanged, never duplicated or moved.
+        let signed =
+            "Fix.\n\nSigned-off-by: Example Dev <DEV@example.org>\nSigned-off-by: Bob <bob@x>";
+        assert_eq!(append_signoff(signed, me), signed);
+        let twice = append_signoff(&append_signoff("Fix.", me), me);
+        assert_eq!(twice.matches("Signed-off-by").count(), 1);
+        // A quoted or prose mention doesn't count as a sign-off.
+        assert!(
+            append_signoff("Fix.\n\nThanks Example Dev <dev@example.org>.", me)
+                .ends_with("\n\nSigned-off-by: Example Dev <dev@example.org>\n")
         );
     }
 

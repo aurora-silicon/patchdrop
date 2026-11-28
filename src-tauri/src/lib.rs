@@ -6,8 +6,9 @@ mod secrets;
 use patchdrop_core::approval::{ApprovalRequest, SendKind};
 use patchdrop_core::b4::{EngineStatus, B4};
 use patchdrop_core::config::{
-    smtp_preset, Identity, SmtpEncryption, Transport, DEFAULT_WEB_ENDPOINT,
+    patatt_wanted, smtp_preset, Identity, SmtpEncryption, Transport, DEFAULT_WEB_ENDPOINT,
 };
+use patchdrop_core::dco::{DcoCertification, DCO_VERSION};
 use patchdrop_core::hub::{Backend, Discussion, Hub, Metadata, UiEvent, UiSink};
 use patchdrop_core::maintainers::Field;
 use patchdrop_core::model::Submission;
@@ -31,6 +32,10 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 struct Settings {
     identity: Identity,
     kernel_tree: Option<PathBuf>,
+    /// Sign patches with patatt when sending through your own mail account.
+    /// Opt-in; separate from the DCO sign-off. (The kernel.org relay always signs.)
+    #[serde(default)]
+    patatt_signing: bool,
 }
 
 impl Default for Settings {
@@ -42,6 +47,7 @@ impl Default for Settings {
                 transport: Transport::None,
             },
             kernel_tree: None,
+            patatt_signing: false,
         }
     }
 }
@@ -64,10 +70,14 @@ impl Ctx {
         Ok(())
     }
     fn secrets(&self) -> SendSecrets {
-        let email = self.settings.lock().unwrap().identity.email.clone();
+        let s = self.settings.lock().unwrap().clone();
+        let email = s.identity.email;
+        let sign = patatt_wanted(&s.identity.transport, s.patatt_signing);
         SendSecrets {
             smtp_password: secrets::get(&format!("smtp:{email}")),
-            signing_key: secrets::get(&format!("patatt:{email}")),
+            signing_key: sign
+                .then(|| secrets::get(&format!("patatt:{email}")))
+                .flatten(),
         }
     }
     fn kernel_cwd(&self) -> PathBuf {
@@ -112,6 +122,8 @@ struct McpInfo {
 struct AppState {
     identity: Identity,
     kernel_tree: Option<PathBuf>,
+    /// patatt signing is on for the next send (always with the kernel.org relay).
+    patatt_signing: bool,
     engine: EngineStatus,
     mcp: McpInfo,
     version: &'static str,
@@ -130,6 +142,7 @@ fn app_state_of(ctx: &Ctx) -> AppState {
         }
     }
     AppState {
+        patatt_signing: patatt_wanted(&s.identity.transport, s.patatt_signing),
         identity: s.identity,
         kernel_tree: s.kernel_tree,
         engine,
@@ -318,6 +331,25 @@ async fn save_smtp(ctx: State<'_, Arc<Ctx>>, setup: SmtpSetup) -> CmdResult<AppS
     .await
 }
 
+/// Settings switch: "Cryptographic signature (patatt), separate from your sign-off".
+#[tauri::command]
+async fn set_patatt_signing(ctx: State<'_, Arc<Ctx>>, enabled: bool) -> CmdResult<AppState> {
+    let c = ctx.inner().clone();
+    blocking(move || {
+        let email = c.settings.lock().unwrap().identity.email.clone();
+        if enabled && !email.is_empty() {
+            let key_id = format!("patatt:{email}");
+            if secrets::get(&key_id).is_none() {
+                secrets::set(&key_id, &send::new_signing_key())?;
+            }
+        }
+        c.settings.lock().unwrap().patatt_signing = enabled;
+        c.save_settings()?;
+        Ok(app_state_of(&c))
+    })
+    .await
+}
+
 #[tauri::command]
 fn forget_account(ctx: State<'_, Arc<Ctx>>) -> CmdResult<AppState> {
     let email = ctx.settings.lock().unwrap().identity.email.clone();
@@ -424,10 +456,49 @@ async fn rerun_preflight(ctx: State<'_, Arc<Ctx>>, id: String) -> CmdResult<Subm
     blocking(move || c.hub.rerun_preflight(&id).map_err(err)).await
 }
 
+#[derive(Deserialize)]
+struct CertifyArgs {
+    /// The submission version the human was looking at when they ticked the box.
+    version: u32,
+    /// The DCO version shown to them.
+    dco_version: String,
+    /// Must be ticked; the button is disabled until it is.
+    certified: bool,
+}
+
+/// The Sign-off (DCO) step's button, after the human ticked "I certify the
+/// Developer Certificate of Origin 1.1 for these patches". The only caller of
+/// `Hub::certify_dco`; the MCP server has no path to it. Signs as the From
+/// identity in Settings.
 #[tauri::command]
-async fn add_signoff(ctx: State<'_, Arc<Ctx>>, id: String) -> CmdResult<Submission> {
+async fn certify_dco(
+    ctx: State<'_, Arc<Ctx>>,
+    id: String,
+    req: CertifyArgs,
+) -> CmdResult<Submission> {
+    if !req.certified {
+        return Err("Tick the box to certify the Developer Certificate of Origin first.".into());
+    }
+    if req.dco_version != DCO_VERSION {
+        return Err(format!(
+            "PatchDrop asks you to certify DCO {DCO_VERSION}; reload the Sign-off step."
+        ));
+    }
     let c = ctx.inner().clone();
-    blocking(move || c.hub.add_signoff(&id).map_err(err)).await
+    blocking(move || {
+        let who = c.settings.lock().unwrap().identity.clone();
+        let cert = DcoCertification {
+            name: who.name,
+            email: who.email,
+            dco_version: req.dco_version,
+            certified_at: 0,
+            version: req.version,
+            tip: String::new(),
+            added_to: vec![],
+        };
+        c.hub.certify_dco(&id, cert).map_err(err)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -710,6 +781,7 @@ pub fn run() {
             verify_web_relay,
             save_smtp,
             forget_account,
+            set_patatt_signing,
             stage,
             list_submissions,
             get_submission,
@@ -717,7 +789,7 @@ pub fn run() {
             set_recipient,
             add_recipient,
             rerun_preflight,
-            add_signoff,
+            certify_dco,
             discard,
             prepare_send,
             preview_request,

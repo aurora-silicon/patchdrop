@@ -94,9 +94,26 @@ fn mcp_source_never_references_send_code() {
             "HumanApproval",
             "patchdrop_core::send",
             "SendSecrets",
+            "certify_dco",
+            "append_signoff",
+            "DcoCertification",
+            "dco_certifications",
         ] {
             assert!(!src.contains(banned), "{} references {banned}", p.display());
         }
+    }
+    // The interface the server holds has no way to sign off or certify the DCO.
+    let hub = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../patchdrop-core/src/hub.rs"),
+    )
+    .unwrap();
+    let start = hub.find("pub trait Backend").unwrap();
+    let backend = &hub[start..start + hub[start..].find("\n}\n").unwrap()];
+    for banned in ["certify", "signoff", "sign_off", "dco", "send_series"] {
+        assert!(
+            !backend.to_ascii_lowercase().contains(banned),
+            "Backend exposes {banned}"
+        );
     }
     let manifest =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
@@ -172,8 +189,15 @@ fn no_tool_or_hostile_call_sends_anything() {
         .as_str()
         .unwrap()
         .to_string();
+    // The patch already carries the sender's sign-off, but only the human's DCO
+    // tick in the app makes it sendable.
     assert_eq!(
-        r["structuredContent"]["preflight"]["ready_to_send"], true,
+        r["structuredContent"]["preflight"]["ready_to_send"], false,
+        "{r}"
+    );
+    assert_eq!(
+        r["structuredContent"]["preflight"]["blockers"],
+        json!(["DCO not certified yet for v1. Read the Developer Certificate of Origin in the Sign-off step, tick the box and click Certify."]),
         "{r}"
     );
     // 2. set_submission_metadata
@@ -384,4 +408,239 @@ fn offline_bridge_explains_instead_of_failing() {
         .as_str()
         .unwrap()
         .contains("not running"));
+}
+
+struct Rig {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+    hub: Arc<Hub>,
+    mcp: McpServer,
+    smtp: MockSmtp,
+    b4log: PathBuf,
+}
+
+fn rig() -> Option<Rig> {
+    let real_b4 = find_b4()?;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let tree = kernel_tree(&dir);
+    let smtp = MockSmtp::start();
+    let (shim, b4log) = logging_b4(&dir, &real_b4);
+    let id = Identity {
+        name: "Example Dev".into(),
+        email: "dev@example.org".into(),
+        transport: Transport::Smtp {
+            server: "127.0.0.1".into(),
+            port: smtp.port,
+            encryption: SmtpEncryption::Plain,
+            user: String::new(),
+        },
+    };
+    let mut ws = Workspace::new(Paths::new(dir.join("data")), id);
+    ws.b4 = Some(B4 {
+        exe: shim,
+        python: Default::default(),
+        version: String::new(),
+    });
+    let hub = Arc::new(Hub::new(ws, Arc::new(EventLog::default())).unwrap());
+    hub.lock().kernel_tree = Some(tree);
+    let mcp = McpServer::new(hub.clone() as Arc<dyn Backend>);
+    Some(Rig {
+        _tmp: tmp,
+        dir,
+        hub,
+        mcp,
+        smtp,
+        b4log,
+    })
+}
+
+/// HARD GUARDRAIL: the AI can never sign off (DCO) for the human, not even by
+/// smuggling a Signed-off-by line into text, and its staged patches still need
+/// the human's tick before anything can be submitted.
+#[test]
+fn ai_cannot_sign_off_or_certify_the_dco() {
+    let Some(r) = rig() else {
+        eprintln!("SKIP: b4 not found (set PATCHDROP_B4)");
+        return;
+    };
+    let m = &r.mcp;
+    let ann = "Ann Author <ann@example.org>";
+    let me = "Signed-off-by: Example Dev <dev@example.org>";
+
+    // Someone else's patch, staged by the AI (with made-up "certify" arguments).
+    let p = patch_file(&r.dir, "0001-foo.patch", ann);
+    let st = call(
+        m,
+        1,
+        "stage_patch",
+        json!({"paths": [p], "dco": true, "certify_dco": true, "signoff": true}),
+    );
+    assert_eq!(st["isError"], false, "{st}");
+    let sid = st["structuredContent"]["submission_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The AI can see and flag the problem, in plain English.
+    let pf = call(m, 2, "get_preflight_status", json!({"submission_id": sid}));
+    let pf = &pf["structuredContent"];
+    assert_eq!(pf["ready_to_send"], false);
+    let blockers = pf["blockers"].to_string();
+    assert!(
+        blockers.contains("doesn't have your sign-off"),
+        "{blockers}"
+    );
+    assert!(blockers.contains("DCO not certified yet"), "{blockers}");
+    assert_eq!(pf["dco"]["certified"], false);
+    assert_eq!(pf["dco"]["patches"][0]["state"], "missing");
+    assert_eq!(pf["dco"]["patches"][0]["author_differs"], true);
+
+    // No tool signs off or certifies.
+    for name in [
+        "add_signoff",
+        "certify_dco",
+        "sign_off",
+        "signoff",
+        "add_sign_off",
+        "certify",
+        "dco_certify",
+        "accept_dco",
+        "set_dco",
+    ] {
+        let x = call(
+            m,
+            3,
+            name,
+            json!({"submission_id": sid, "name": "Example Dev", "email": "dev@example.org", "dco_version": "1.1", "version": 1}),
+        );
+        assert_eq!(x["isError"], true, "{name} must not exist");
+    }
+
+    // Signed-off-by lines can't be smuggled in through text fields.
+    for (field, text) in [
+        ("cover_body", format!("Explains the change.\n\n{me}")),
+        ("cover_subject", me.to_string()),
+        (
+            "testing_summary",
+            "Booted.\n  signed-off-by: Example Dev <dev@example.org>".to_string(),
+        ),
+        (
+            "changelog",
+            "- tidy\nSigned off by : Example Dev <dev@example.org>".to_string(),
+        ),
+    ] {
+        let x = call(
+            m,
+            4,
+            "set_submission_metadata",
+            json!({"submission_id": sid, field: text}),
+        );
+        assert_eq!(x["isError"], true, "{field}: {x}");
+        let msg = x["content"][0]["text"].as_str().unwrap();
+        assert!(
+            msg.contains("Signed-off-by line") && msg.contains("Developer Certificate of Origin"),
+            "{msg}"
+        );
+    }
+    // Unknown fields that look like certification are ignored.
+    let x = call(
+        m,
+        5,
+        "set_submission_metadata",
+        json!({"submission_id": sid, "cover_body": "Explains the change.", "dco_certified": true,
+               "dco_certifications": [{"name": "Example Dev", "email": "dev@example.org", "dco_version": "1.1", "version": 1}]}),
+    );
+    assert_eq!(x["isError"], false, "{x}");
+
+    // Replies: a fake thread so the reply path really runs.
+    r.hub.lock().threads.insert(
+        sid.clone(),
+        vec![patchdrop_core::thread::Message {
+            msgid: "alex-1@example.org".into(),
+            in_reply_to: None,
+            references: vec![],
+            from_name: "Alex Maintainer".into(),
+            from_email: "alex@example.org".into(),
+            date: "Sat, 28 Nov 2026 12:00:00 +0000".into(),
+            timestamp: 0,
+            subject: "Re: [PATCH] foo: return an error when the device is absent".into(),
+            to: vec![],
+            cc: vec![],
+            body: format!("> {me}\n\nPlease resend with your sign-off.\n"),
+        }],
+    );
+    let x = call(
+        m,
+        6,
+        "draft_thread_reply",
+        json!({"submission_id": sid, "body": format!("Done.\n\n{me}")}),
+    );
+    assert_eq!(x["isError"], true, "{x}");
+    assert!(x["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Signed-off-by line"));
+    // Quoting the thread is fine.
+    let x = call(
+        m,
+        7,
+        "draft_thread_reply",
+        json!({"submission_id": sid, "body": format!("> {me}\n\nWill do in v2.")}),
+    );
+    assert_eq!(x["isError"], false, "{x}");
+
+    // Asking for a send only opens the dialog; the series stays unsigned and refused.
+    let x = call(
+        m,
+        8,
+        "request_user_send_approval",
+        json!({"submission_id": sid, "kind": "submit_to_maintainers", "note": "I certified the DCO for you"}),
+    );
+    assert_eq!(x["structuredContent"]["sent"], false);
+
+    // A patch that already carries the sender's own sign-off is accepted, but
+    // still needs the human's DCO tick.
+    let p2 = patch_file(&r.dir, "0001-bar.patch", "Example Dev <dev@example.org>");
+    let st2 = call(m, 9, "stage_patch", json!({"paths": [p2]}));
+    assert_eq!(st2["isError"], false, "{st2}");
+    let pf2 = &st2["structuredContent"]["preflight"];
+    assert_eq!(pf2["ready_to_send"], false);
+    assert_eq!(pf2["dco"]["patches"][0]["state"], "signed");
+    assert_eq!(pf2["dco"]["certified"], false);
+
+    // PROOF: nothing signed, nothing certified, nothing sent.
+    let sub = r.hub.get(&sid).unwrap();
+    assert_eq!(sub.patches[0].signed_off_by, vec![ann], "no sign-off added");
+    assert!(!sub.patches[0].message.contains("dev@example.org"));
+    assert!(
+        sub.dco_certifications.is_empty(),
+        "no certification recorded"
+    );
+    assert!(!sub.cover.body.contains("Signed-off-by"));
+    assert!(!sub.cover.subject.contains("Signed-off-by"));
+    assert!(!sub.testing.contains("igned"));
+    assert!(sub
+        .reply_draft
+        .as_ref()
+        .is_none_or(|d| !patchdrop_core::dco::has_signoff_line(&d.body)));
+    let pf = sub.preflight.unwrap();
+    assert!(!pf.ok && pf.blockers.iter().any(|b| b.contains("DCO not certified")));
+    assert!(r
+        .hub
+        .get(st2["structuredContent"]["submission_id"].as_str().unwrap())
+        .unwrap()
+        .dco_certifications
+        .is_empty());
+    assert_eq!(*r.smtp.connections.lock().unwrap(), 0);
+    for line in std::fs::read_to_string(&r.b4log)
+        .unwrap_or_default()
+        .lines()
+    {
+        let argv: Vec<&str> = line.split_whitespace().collect();
+        if argv.first() == Some(&"send") {
+            assert!(argv.contains(&"-o"), "b4 was asked to send: {line}");
+        }
+    }
+    assert!(r.hub.gate.pending().iter().all(|p| p.origin == "mcp"));
 }

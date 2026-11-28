@@ -116,7 +116,7 @@ pub fn translate(kind: &str, raw: &str) -> (String, String, bool) {
         ),
         "MISSING_SIGN_OFF" | "NO_AUTHOR_SIGN_OFF" | "BAD_SIGN_OFF" => (
             "Missing your sign-off",
-            "Every patch needs a 'Signed-off-by: Your Name <email>' line certifying you may submit it (the Developer's Certificate of Origin). Add it with your real name.",
+            "Every patch needs a 'Signed-off-by: Your Name <email>' line certifying you may submit it (the Developer's Certificate of Origin). PatchDrop adds yours when you certify the DCO in the Sign-off step.",
             false,
         ),
         "FROM_SIGN_OFF_MISMATCH" => (

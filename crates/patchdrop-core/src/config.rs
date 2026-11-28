@@ -62,6 +62,18 @@ impl Identity {
     }
 }
 
+/// Whether to sign patches with patatt (a cryptographic signature, separate from
+/// the DCO sign-off). The kernel.org web relay requires it, because that is how
+/// the relay knows the mail is from you; with your own mail account it is an
+/// explicit opt-in setting and off by default.
+pub fn patatt_wanted(transport: &Transport, opted_in: bool) -> bool {
+    match transport {
+        Transport::WebRelay { .. } => true,
+        Transport::Smtp { .. } => opted_in,
+        Transport::None => false,
+    }
+}
+
 /// Well-known providers so users only type an email + app password.
 pub fn smtp_preset(email: &str) -> Option<(String, u16, SmtpEncryption)> {
     let domain = email.rsplit('@').next()?.to_ascii_lowercase();
@@ -229,6 +241,24 @@ mod tests {
         assert!(send.contains("smtpPass = \"app-pass-1234\""));
         assert!(send.contains("send-same-thread = yes"));
         assert_eq!(crate::run::redact("x app-pass-1234 y"), "x ******** y");
+    }
+
+    #[test]
+    fn patatt_is_opt_in_except_for_the_relay() {
+        let smtp = Transport::Smtp {
+            server: "smtp.example.org".into(),
+            port: 587,
+            encryption: SmtpEncryption::Tls,
+            user: "a@example.org".into(),
+        };
+        assert!(!patatt_wanted(&smtp, false), "off by default");
+        assert!(patatt_wanted(&smtp, true));
+        let relay = Transport::WebRelay {
+            endpoint: DEFAULT_WEB_ENDPOINT.into(),
+            verified: true,
+        };
+        assert!(patatt_wanted(&relay, false));
+        assert!(!patatt_wanted(&Transport::None, true));
     }
 
     #[test]

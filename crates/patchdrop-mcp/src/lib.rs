@@ -21,7 +21,10 @@ pub const SERVER_NAME: &str = "patchdrop";
 pub const INSTRUCTIONS: &str = "PatchDrop helps a human submit Linux kernel patches and RFCs. \
 You can stage patches, fill in the cover letter and testing notes, read review threads and draft replies. \
 You cannot send anything: request_user_send_approval only opens a confirmation dialog in the PatchDrop app, \
-and the human decides there. Never claim something was sent unless the user confirms they clicked Send.";
+and the human decides there. Never claim something was sent unless the user confirms they clicked Send. \
+You cannot sign off patches either: the Signed-off-by line certifies the Developer Certificate of Origin, which the human \
+does themselves in the app's Sign-off step for every version. Text containing a Signed-off-by line is refused; \
+get_preflight_status tells you when a sign-off or the DCO certification is still missing so you can point the user to it.";
 
 /// The seven tools. Kept as data so the guardrail test can inspect them.
 pub fn tools() -> Value {
@@ -45,7 +48,7 @@ pub fn tools() -> Value {
         {
             "name": "set_submission_metadata",
             "title": "Fill in cover letter and notes",
-            "description": "Set the cover letter title/body, PATCH vs RFC mode, the testing summary, or the 'changes in this version' notes of a staged submission. The human sees the changes in the app. Nothing is sent.",
+            "description": "Set the cover letter title/body, PATCH vs RFC mode, the testing summary, or the 'changes in this version' notes of a staged submission. The human sees the changes in the app. Nothing is sent. Signed-off-by lines are refused: only the human signs off.",
             "inputSchema": {
                 "type": "object",
                 "required": ["submission_id"],
@@ -63,7 +66,7 @@ pub fn tools() -> Value {
         {
             "name": "get_preflight_status",
             "title": "Check a submission",
-            "description": "Plain-English results of the style, sign-off and recipient checks for a staged submission, plus the detected To/Cc recipients.",
+            "description": "Plain-English results of the style, sign-off and recipient checks for a staged submission, plus the detected To/Cc recipients. 'dco' shows each patch's sign-off state and whether the human has certified the Developer Certificate of Origin for this version (only they can, in the app).",
             "inputSchema": {"type": "object", "required": ["submission_id"], "properties": {"submission_id": {"type": "string"}}},
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },

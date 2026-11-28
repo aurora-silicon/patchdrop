@@ -86,6 +86,14 @@ pub fn send_series(
                 pf.blockers.join("\n- ")
             )));
         }
+        // Checked again from the commits themselves, not the stored preflight.
+        let dco = ws.dco_status(sub)?;
+        if !dco.certified {
+            return Err(CoreError::Invalid(format!(
+                "Not sent: certify the Developer Certificate of Origin for v{} first (the Sign-off step).",
+                sub.version
+            )));
+        }
     }
     let b4 = ws
         .b4

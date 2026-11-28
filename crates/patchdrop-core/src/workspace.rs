@@ -373,6 +373,7 @@ impl Workspace {
             changelog: String::new(),
             range_diff: None,
             last_actor: "ui".into(),
+            dco_certifications: vec![],
         };
         if let Err(e) = self.apply_texts(&sub, &texts, &[]) {
             let _ = self.discard(&sub);
@@ -710,15 +711,34 @@ impl Workspace {
         let me = self.identity.email.to_ascii_lowercase();
         if me.is_empty() {
             blockers.push("Connect your email first so PatchDrop knows who is sending.".into());
+        } else if self.identity.name.trim().is_empty() {
+            blockers
+                .push("Add your real name (Settings → Email); it goes in your sign-off.".into());
         }
-        for p in &sub.patches {
-            if !me.is_empty() && !p.signed_off_by.iter().any(|s| email_of(s) == me) {
-                blockers.push(format!(
-                    "Patch {} (\"{}\") doesn't have your sign-off. Add 'Signed-off-by: {}' to certify you can submit it.",
-                    p.index,
-                    p.title,
-                    self.identity.address()
-                ));
+        let dco = self.dco_status(sub)?;
+        if !me.is_empty() {
+            // A sent or certified earlier version means this is a reroll.
+            let before = sub
+                .dco_certifications
+                .iter()
+                .any(|c| c.version < sub.version)
+                || sub
+                    .versions
+                    .iter()
+                    .any(|v| v.version < sub.version && v.sent_at.is_some());
+            blockers.extend(crate::dco::blockers(&dco, before));
+            for (idx, note) in crate::dco::notes(&dco) {
+                issues.push(checkpatch::Issue {
+                    severity: checkpatch::Severity::Check,
+                    kind: "DCO_SIGNOFF_ORDER".into(),
+                    raw: note.clone(),
+                    file: None,
+                    line: None,
+                    snippet: None,
+                    title: format!("Patch {idx}: sign-off order"),
+                    tip: note,
+                    autofixable: false,
+                });
             }
         }
         if sub.active_recipients().count() == 0 {
@@ -731,10 +751,15 @@ impl Workspace {
         {
             blockers.push("A series of several patches needs a cover letter: give it a title and a short explanation.".into());
         }
-        // checkpatch flags our own signoff check; don't double-report.
-        issues.retain(|i| {
-            !(i.kind == "MISSING_SIGN_OFF" && blockers.iter().any(|b| b.contains("sign-off")))
-        });
+        // checkpatch flags the sign-off chain problems the DCO check already explains; don't double-report.
+        if !me.is_empty() {
+            issues.retain(|i| {
+                !matches!(
+                    i.kind.as_str(),
+                    "MISSING_SIGN_OFF" | "NO_AUTHOR_SIGN_OFF" | "FROM_SIGN_OFF_MISMATCH"
+                )
+            });
+        }
         let autofixes = sub
             .preflight
             .as_ref()
@@ -756,19 +781,97 @@ impl Workspace {
             blockers,
             autofixes,
             ran_at: now(),
+            dco: Some(dco),
         });
         sub.updated = now();
         Ok(())
     }
 
-    /// Add the user's Signed-off-by to every patch (a button the human clicks).
-    pub fn add_signoff(&self, sub: &mut Submission) -> Result<()> {
+    /// The commit at the tip of the submission branch.
+    pub fn head(&self, sub: &Submission) -> Result<String> {
+        if sub.worktree.as_os_str().is_empty() {
+            return Ok(String::new());
+        }
         let env = self.env(false)?;
+        Ok(git(&sub.worktree)
+            .envs(&env)
+            .args(["rev-parse", "HEAD"])
+            .check("Reading the series")?
+            .stdout
+            .trim()
+            .to_string())
+    }
+
+    /// Sign-off state for the current sender identity.
+    pub fn dco_status(&self, sub: &Submission) -> Result<crate::dco::DcoStatus> {
+        let head = self.head(sub)?;
+        Ok(crate::dco::status(
+            sub,
+            &head,
+            &self.identity.name,
+            &self.identity.email,
+        ))
+    }
+
+    /// Append `Signed-off-by: name <email>` to the end of every patch that lacks
+    /// it (author's sign-off first, sender last, nothing reordered or doubled).
+    /// Returns the 1-based indexes of the patches that got it. The patch author
+    /// is kept as is. Only reachable through `Hub::certify_dco`, i.e. after the
+    /// human certified the DCO in the app.
+    #[cfg(feature = "send")]
+    pub(crate) fn append_signoffs(
+        &self,
+        sub: &mut Submission,
+        name: &str,
+        email: &str,
+    ) -> Result<Vec<u32>> {
+        let env = self.env(false)?;
+        let old_tip = self.head(sub)?;
+        let o = git(&sub.worktree)
+            .envs(&env)
+            .args([
+                "format-patch",
+                "--stdout",
+                "--no-signature",
+                &format!("{}..HEAD", sub.base),
+            ])
+            .check("Reading the series")?;
+        let me = email.trim().to_ascii_lowercase();
+        let value = format!("{} <{}>", name.trim(), email.trim());
+        let mut added = Vec::new();
+        let mut texts = Vec::new();
+        for (i, p) in parse_series(&patch::split_mbox(&o.stdout))
+            .into_iter()
+            .enumerate()
+        {
+            let mut p = p;
+            if !p.signed_off_by().iter().any(|s| email_of(s) == me) {
+                p.message = patch::append_signoff(&p.message, &value);
+                added.push(i as u32 + 1);
+            }
+            let pre = SubjectPrefix {
+                version: 1,
+                extra: p.prefix.extra.clone(),
+                ..Default::default()
+            };
+            texts.push(p.render(&pre, &[]));
+        }
+        if added.is_empty() {
+            return Ok(added);
+        }
         git(&sub.worktree)
             .envs(&env)
-            .args(["rebase", "--quiet", "--signoff", &sub.base])
+            .args(["reset", "--quiet", "--hard", &sub.base])
             .check("Adding your sign-off")?;
-        self.refresh_patches(sub)
+        if let Err(e) = self.apply_texts(sub, &texts, &[]) {
+            let _ = git(&sub.worktree)
+                .envs(&env)
+                .args(["reset", "--quiet", "--hard", &old_tip])
+                .run();
+            return Err(e);
+        }
+        self.refresh_patches(sub)?;
+        Ok(added)
     }
 
     /// Produce the exact messages b4 would send (nothing leaves the machine).

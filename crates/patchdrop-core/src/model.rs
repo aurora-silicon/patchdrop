@@ -47,6 +47,9 @@ pub struct Preflight {
     /// Fixes PatchDrop applied automatically.
     pub autofixes: Vec<String>,
     pub ran_at: i64,
+    /// Sign-off (DCO) state of each patch and whether the human certified it.
+    #[serde(default)]
+    pub dco: Option<crate::dco::DcoStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +108,10 @@ pub struct Submission {
     /// Which tool last touched it: "ui" or "mcp" (shown so the human knows what an AI did).
     #[serde(default)]
     pub last_actor: String,
+    /// The human's DCO certifications, one per version. Only the app's
+    /// Sign-off button adds to this (see `Hub::certify_dco`).
+    #[serde(default)]
+    pub dco_certifications: Vec<crate::dco::DcoCertification>,
 }
 
 impl Submission {

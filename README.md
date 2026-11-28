@@ -24,6 +24,17 @@ the kernel tree's `checkpatch.pl` and `get_maintainer.pl`,
 Every email leaves only through one confirmation dialog that shows exactly
 what will be sent. Nothing is ever sent without your click.
 
+**Sign-off (DCO).** Before a series can be submitted, you read the
+[Developer Certificate of Origin 1.1](https://developercertificate.org), tick
+*I certify the Developer Certificate of Origin 1.1 for these patches* and click
+Certify. PatchDrop then adds `Signed-off-by: Your Name <you@example.org>` (your
+From identity) at the end of each patch that lacks it, after the author's own
+sign-off, never reordering or doubling one. Sending someone else's patch keeps
+them as the author (`From: Author` in the mail body). Every new version needs a
+fresh tick. PatchDrop never adds AI or tool attribution to your patches, cover
+letters or replies. Signing mail with [patatt](https://github.com/mricon/patatt)
+is a separate, optional setting (always on with the kernel.org relay).
+
 ## AI assistants (MCP)
 
 PatchDrop embeds a local [Model Context Protocol](https://modelcontextprotocol.io)
@@ -45,6 +56,9 @@ the send code, and `request_user_send_approval` merely opens the dialog. The
 test in `crates/patchdrop-mcp/tests/guardrail.rs` drives every tool and a set
 of hostile calls against a live instance and proves that the mail server is
 never contacted, b4 is never asked to send, and approvals stay pending.
+Assistants can't sign off either: certifying the DCO is not part of that
+interface, text they provide with a `Signed-off-by:` line is refused, and
+`get_preflight_status` only reports a missing sign-off or certification.
 
 Connect it (paths are shown, ready to copy, in *Settings → AI assistants*):
 

@@ -9,6 +9,7 @@ pub mod approval;
 pub mod b4;
 pub mod checkpatch;
 pub mod config;
+pub mod dco;
 pub mod hub;
 pub mod lore;
 pub mod maintainers;

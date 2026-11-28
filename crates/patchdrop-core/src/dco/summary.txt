@@ -1,0 +1,4 @@
+(a) You wrote it, at least in part, and you may release it under the open source license named in the files.
+(b) It builds on earlier open source work, and that work's license lets you change it and submit it under the same license.
+(c) Someone who certified (a), (b) or (c) gave it to you, and you haven't changed it.
+(d) You understand that the contribution and your sign-off (your name and email) are public and kept on record forever.

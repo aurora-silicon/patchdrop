@@ -77,6 +77,9 @@ pub struct PreflightReport {
     pub to: Vec<String>,
     pub cc: Vec<String>,
     pub patches: Vec<String>,
+    /// Sign-off state per patch and whether the human certified the DCO for
+    /// this version. Read-only: only the human can certify, in the app.
+    pub dco: Option<crate::dco::DcoStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,14 +240,6 @@ impl Hub {
         })
     }
 
-    pub fn add_signoff(&self, id: &str) -> Result<Submission> {
-        self.with_sub(id, |ws, s| {
-            ws.add_signoff(s)?;
-            ws.preflight(s)?;
-            Ok(s.clone())
-        })
-    }
-
     pub fn render(&self, id: &str) -> Result<Vec<Rendered>> {
         let st = self.lock();
         let sub = st.store.get(id).cloned().ok_or_else(|| not_found(id))?;
@@ -331,6 +326,7 @@ impl Hub {
             changelog: String::new(),
             range_diff: None,
             last_actor: "ui".into(),
+            dco_certifications: vec![],
         };
         self.lock().threads.insert(sub.id.clone(), msgs);
         self.save(sub.clone())?;
@@ -464,6 +460,19 @@ impl Backend for Hub {
     }
 
     fn set_submission_metadata(&self, id: &str, meta: Metadata, actor: &str) -> Result<Submission> {
+        if actor != "ui" {
+            // Sign-offs are the human's own certification; text from an assistant can't carry one.
+            for (field, v) in [
+                ("cover letter title", &meta.cover_subject),
+                ("cover letter", &meta.cover_body),
+                ("testing summary", &meta.testing),
+                ("changelog", &meta.changelog),
+            ] {
+                if v.as_deref().is_some_and(crate::dco::has_signoff_line) {
+                    return Err(CoreError::Invalid(crate::dco::signoff_refusal(field)));
+                }
+            }
+        }
         let s = self.with_sub(id, |ws, s| {
             if let Some(m) = meta.mode {
                 s.mode = m;
@@ -541,6 +550,7 @@ impl Backend for Hub {
                     )
                 })
                 .collect(),
+            dco: pf.dco.clone(),
         })
     }
 
@@ -584,6 +594,9 @@ impl Backend for Hub {
         body: &str,
         actor: &str,
     ) -> Result<ReplyDraft> {
+        if actor != "ui" && crate::dco::has_signoff_line(body) {
+            return Err(CoreError::Invalid(crate::dco::signoff_refusal("reply")));
+        }
         let msgs = self.thread_messages(id);
         if msgs.is_empty() {
             return Err(CoreError::Invalid("No discussion loaded for this submission; call get_rfc_discussion with refresh=true first.".into()));
