@@ -5,7 +5,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ToastProvider } from "./common";
 import { RecipientPills } from "./RecipientPills";
 import { SendModal } from "./SendModal";
-import type { SendPreview } from "@/lib/types";
+import { Submissions } from "@/pages/Submissions";
+import type { SendPreview, Submission } from "@/lib/types";
 
 const confirmSend = vi.fn();
 const cancelApproval = vi.fn();
@@ -54,6 +55,49 @@ describe("SendModal (the human approval gate)", () => {
     await waitFor(() => expect(cancelApproval).toHaveBeenCalledWith("appr-1"));
     expect(confirmSend).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("explains clearly after a test-to-myself send that nobody else received it", async () => {
+    confirmSend.mockResolvedValue({ kind: "test_to_myself", recipients_delivered: ["me@x"], log: "" });
+    const p = preview("ui");
+    p.request.kind = "test_to_myself";
+    wrap(<SendModal preview={p} onClose={() => {}} onSent={() => {}} />);
+    await userEvent.click(screen.getByTestId("confirm-send"));
+    expect(
+      await screen.findByText("Test delivered only to you. The To/Cc you see are what maintainers will get; nobody else received it."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Submissions", () => {
+  it("shows Test sent (only to you) separately from Sent", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const reflectedOnly = {
+      id: "s-test",
+      title: "drm/apple: reflect-only draft",
+      mode: "patch",
+      version: 1,
+      status: "draft",
+      created: now - 3600,
+      updated: now - 600,
+      patches: [{ index: 1, title: "drm/apple: reflect-only draft", files: [], insertions: 1, deletions: 0, author: "", signed_off_by: [], diff: "", message: "" }],
+      cover: { subject: "", body: "" },
+      testing: "",
+      recipients: [],
+      versions: [{ version: 1, sent_at: null, reflected_at: now - 120 }],
+      pending_trailers: [],
+      ci: [],
+      unread: 0,
+      human_replies: 0,
+      last_sync: 0,
+      changelog: "",
+      last_actor: "ui",
+    } as Submission;
+    wrap(<Submissions subs={[reflectedOnly]} onOpen={() => {}} onRefresh={() => {}} />);
+    const card = screen.getByTestId("submission-card");
+    expect(card).toHaveTextContent(/Test sent \(only to you\)/);
+    expect(card).toHaveTextContent("Draft");
+    expect(card).not.toHaveTextContent(/\bSent\b/);
   });
 });
 
