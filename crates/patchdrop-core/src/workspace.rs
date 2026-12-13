@@ -7,7 +7,9 @@
 
 use crate::b4::B4;
 use crate::checkpatch;
-use crate::config::{git_env, render_gitconfig, write_private, GitConfigInputs, Identity};
+use crate::config::{
+    git_env, render_gitconfig, write_private, GitConfigInputs, Identity, Transport,
+};
 use crate::maintainers::{self, Field, Recipient, RecipientKind};
 use crate::model::*;
 use crate::patch::{self, autofix_whitespace, parse_series, Mode, Patch, SubjectPrefix, Trailer};
@@ -100,6 +102,8 @@ pub struct Workspace {
     pub paths: Paths,
     pub identity: Identity,
     pub b4: Option<B4>,
+    /// Whether a patatt signing key is present for the current identity (`None` when unmanaged, e.g. CLI/tests).
+    pub has_signing_key: Option<bool>,
 }
 
 /// Read inputs into patch texts; returns (texts, cover letter text, autofix notes).
@@ -189,6 +193,7 @@ impl Workspace {
             paths,
             identity,
             b4: None,
+            has_signing_key: None,
         }
     }
 
@@ -714,6 +719,17 @@ impl Workspace {
         } else if self.identity.name.trim().is_empty() {
             blockers
                 .push("Add your real name (Settings → Email); it goes in your sign-off.".into());
+        }
+        match &self.identity.transport {
+            Transport::WebRelay {
+                verified: false, ..
+            } => {
+                blockers.push("Finish verifying the kernel.org web relay in Settings, or send patches through a linked mail account.".into());
+            }
+            Transport::WebRelay { verified: true, .. } if self.has_signing_key == Some(false) => {
+                blockers.push("The kernel.org web relay requires patatt patch signing, but no signing key was found in your keychain. Re-verify the web relay in Settings, or send patches through a linked mail account.".into());
+            }
+            _ => {}
         }
         let dco = self.dco_status(sub)?;
         if !me.is_empty() {

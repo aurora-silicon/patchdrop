@@ -67,7 +67,12 @@ impl Ctx {
         let data = serde_json::to_vec_pretty(&s).map_err(err)?;
         patchdrop_core::config::write_private(&self.paths.settings(), &data).map_err(err)?;
         self.hub.set_identity(s.identity.clone());
-        self.hub.lock().kernel_tree = s.kernel_tree.clone();
+        let mut st = self.hub.lock();
+        st.kernel_tree = s.kernel_tree.clone();
+        st.ws.has_signing_key = Some(
+            !s.identity.email.is_empty()
+                && secrets::get(&format!("patatt:{}", s.identity.email)).is_some(),
+        );
         Ok(())
     }
     fn secrets(&self) -> SendSecrets {
@@ -257,6 +262,7 @@ async fn start_web_relay(
                     verified: false,
                 },
             };
+            s.patatt_signing = true;
         }
         c.save_settings()?;
         let st = c.hub.lock();
@@ -289,6 +295,7 @@ async fn verify_web_relay(ctx: State<'_, Arc<Ctx>>, code: String) -> CmdResult<A
             if let Transport::WebRelay { verified, .. } = &mut s.identity.transport {
                 *verified = true;
             }
+            s.patatt_signing = true;
         }
         c.save_settings()?;
         Ok(app_state_of(&c))
@@ -801,6 +808,10 @@ pub fn run() {
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default();
             let mut ws = Workspace::new(paths.clone(), settings.identity.clone());
+            ws.has_signing_key = Some(
+                !settings.identity.email.is_empty()
+                    && secrets::get(&format!("patatt:{}", settings.identity.email)).is_some(),
+            );
             ws.b4 = B4::ensure(&paths.venv(), false).ok();
             let need_engine = ws.b4.is_none();
             let hub = Arc::new(Hub::new(ws, Arc::new(TauriSink(app.handle().clone())))?);
@@ -888,6 +899,7 @@ pub fn run() {
             mail::mail_save_account,
             mail::mail_remove_account,
             mail::mail_set_default_from,
+            mail::mail_use_for_patches,
             mail::mail_inbox,
             mail::mail_sync,
             mail::mail_thread,

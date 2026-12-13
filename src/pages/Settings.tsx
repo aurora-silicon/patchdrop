@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/common";
 import { api, errorText, pickPaths } from "@/lib/api";
+import { mailApi } from "@/lib/mailApi";
+import type { MailAccount } from "@/lib/mailTypes";
 import type { AppState } from "@/lib/types";
 
 function CopyBlock({ text, label }: { text: string; label: string }) {
@@ -24,9 +26,22 @@ function CopyBlock({ text, label }: { text: string; label: string }) {
   );
 }
 
-export function Settings({ state, onChange, dark, setDark }: { state: AppState; onChange: (s: AppState) => void; dark: boolean; setDark: (d: boolean) => void }) {
+export function Settings({
+  state,
+  mailAccounts = [],
+  onChange,
+  dark,
+  setDark,
+}: {
+  state: AppState;
+  mailAccounts?: MailAccount[];
+  onChange: (s: AppState) => void;
+  dark: boolean;
+  setDark: (d: boolean) => void;
+}) {
   const toast = useToast();
   const t = state.identity.transport;
+  const smtpAccounts = mailAccounts.filter((a) => a.auth !== "oauth2" && !(t.kind === "smtp" && t.user.toLowerCase() === a.login.toLowerCase()));
   const run = async (f: () => Promise<AppState>, ok: string) => {
     try {
       onChange(await f());
@@ -69,6 +84,26 @@ export function Settings({ state, onChange, dark, setDark }: { state: AppState; 
                 : "Optional. Adds a signature header that proves the email came from you. It does not replace your Signed-off-by (DCO) line, which you certify for each version when you send. The key stays in your keychain."}
             </p>
           </div>
+          {smtpAccounts.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {smtpAccounts.map((a) => (
+                <Button
+                  key={a.id}
+                  variant="secondary"
+                  size="sm"
+                  data-testid="settings-use-for-patches"
+                  onClick={() =>
+                    run(async () => {
+                      await mailApi.useForPatches(a.id);
+                      return api.appState();
+                    }, `Patches will now be sent through ${a.login}.`)
+                  }
+                >
+                  Send patches through {a.login}
+                </Button>
+              ))}
+            </div>
+          )}
           <Button className="w-fit" variant="outline" onClick={() => run(() => api.forgetAccount(), "Account removed from this computer.")}>
             Disconnect and remove saved passwords
           </Button>

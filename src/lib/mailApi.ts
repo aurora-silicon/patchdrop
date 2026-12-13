@@ -40,6 +40,7 @@ export const mailApi = {
   saveAccount: (setup: AccountSetup, secret: string) => call<MailAccount>("mail_save_account", { setup, secret }),
   removeAccount: (id: string) => call<void>("mail_remove_account", { id }),
   setDefaultFrom: (id: string, email: string) => call<MailAccount>("mail_set_default_from", { id, email }),
+  useForPatches: (id: string) => call<void>("mail_use_for_patches", { id }),
 
   inbox: (filter: InboxFilter) => call<InboxState>("mail_inbox", { filter }),
   sync: () => call<InboxState>("mail_sync", {}),

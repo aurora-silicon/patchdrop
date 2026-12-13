@@ -60,6 +60,40 @@ fn ephemeral_env(
     Ok((env, files))
 }
 
+/// Verify that the configured transport has the signing key it needs before
+/// invoking `b4 send`.
+pub fn validate_send_signing(transport: &Transport, signing_key: Option<&str>) -> Result<()> {
+    if matches!(transport, Transport::WebRelay { .. })
+        && signing_key.map(str::trim).unwrap_or("").is_empty()
+    {
+        return Err(CoreError::Invalid(
+            "Can't send through the kernel.org web relay without a patatt signing key. Re-verify the web relay in Settings (which creates a signing key), or send patches through a linked mail account.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Turn a `b4 send` failure log into a plain-English error message.
+pub fn format_b4_send_error(log: &str) -> String {
+    let lower = log.to_ascii_lowercase();
+    if lower.contains("signing is turned off")
+        || (lower.contains("web endpoint") && lower.contains("signing"))
+    {
+        return "Can't send through the kernel.org web relay because patch signing (patatt) isn't turned on. Re-verify the web relay in Settings, or send patches through a linked mail account.".into();
+    }
+    format!(
+        "Sending failed:\n{}",
+        log.lines()
+            .rev()
+            .take(15)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
+}
+
 /// Send a staged series: `--reflect` for a test, or for real to the maintainers.
 pub fn send_series(
     ws: &Workspace,
@@ -95,6 +129,7 @@ pub fn send_series(
             )));
         }
     }
+    validate_send_signing(&ws.identity.transport, secrets.signing_key.as_deref())?;
     let b4 = ws
         .b4
         .as_ref()
@@ -118,17 +153,7 @@ pub fn send_series(
     let o = b4.cmd(&sub.worktree, &env).args(args).stdin("\n\n").run()?;
     let log = o.combined();
     if !o.ok() {
-        return Err(CoreError::Invalid(format!(
-            "Sending failed:\n{}",
-            log.lines()
-                .rev()
-                .take(15)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join("\n")
-        )));
+        return Err(CoreError::Invalid(format_b4_send_error(&log)));
     }
     let mut msgid = None;
     match kind {
@@ -444,10 +469,40 @@ pub fn smtp_test(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::config::{SmtpEncryption, DEFAULT_WEB_ENDPOINT};
+
     #[test]
     fn base64_matches_reference() {
         assert_eq!(super::base64(b"hello"), "aGVsbG8=");
         assert_eq!(super::base64(&[0u8; 32]).len(), 44);
         assert_eq!(super::new_signing_key().len(), 44);
+    }
+
+    #[test]
+    fn web_relay_requires_signing_key_and_formats_b4_error() {
+        let relay = Transport::WebRelay {
+            endpoint: DEFAULT_WEB_ENDPOINT.into(),
+            verified: true,
+        };
+        let err = validate_send_signing(&relay, None).unwrap_err().to_string();
+        assert!(err.contains("patatt signing key"), "{err}");
+        assert!(err.contains("linked mail account"), "{err}");
+        assert!(validate_send_signing(&relay, Some("seed")).is_ok());
+
+        let smtp = Transport::Smtp {
+            server: "smtp.example.org".into(),
+            port: 587,
+            encryption: SmtpEncryption::Tls,
+            user: "a@example.org".into(),
+        };
+        assert!(validate_send_signing(&smtp, None).is_ok());
+
+        let msg = format_b4_send_error(
+            "CRITICAL: Web endpoint will be used for sending, but signing is turned off. Please re-enable signing or use SMTP",
+        );
+        assert!(!msg.contains("CRITICAL:"), "{msg}");
+        assert!(msg.contains("patatt"), "{msg}");
+        assert!(msg.contains("linked mail account"), "{msg}");
     }
 }

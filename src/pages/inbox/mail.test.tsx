@@ -5,7 +5,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ToastProvider } from "@/components/common";
 import { mailMockSent, resetMailMock } from "@/lib/mailMock";
 import { InboxPage } from "./Inbox";
+import { Accounts } from "@/pages/accounts/Accounts";
 import { LinkAccount } from "@/pages/accounts/LinkAccount";
+import { api } from "@/lib/api";
 
 const wrap = (ui: React.ReactNode) => render(<ToastProvider><TooltipProvider>{ui}</TooltipProvider></ToastProvider>);
 
@@ -110,5 +112,46 @@ describe("LinkAccount", () => {
     await u.click(trust);
     await waitFor(() => expect(screen.queryByTestId("trust-prompt")).toBeNull());
     expect(screen.getByTestId("la-save")).toBeEnabled();
+  });
+
+  it("offers sending patches through a linked SMTP account when web relay is active", async () => {
+    const u = userEvent.setup();
+    await api.startWebRelay("Pat Developer", "pat@patchdrop.example");
+    const st = await api.verifyWebRelay("code123");
+    let current = st.identity;
+    const { rerender } = wrap(
+      <Accounts
+        name={current.name}
+        email={current.email}
+        identity={current}
+        onUseRelay={() => {}}
+        onTransportChange={async () => {
+          current = (await api.appState()).identity;
+        }}
+      />,
+    );
+    await u.click(screen.getByTestId("la-find"));
+    await u.type(await screen.findByLabelText(/primary iCloud address/), "pat.dev@icloud.com");
+    await u.type(screen.getByLabelText("App password"), "abcd-efgh-ijkl-mnop");
+    await u.click(screen.getByTestId("la-test"));
+    await waitFor(() => expect(screen.getByTestId("la-save")).toBeEnabled());
+    await u.click(screen.getByTestId("la-save"));
+
+    const switchBtn = await screen.findByTestId("use-for-patches");
+    expect(switchBtn).toHaveTextContent("Send patches through pat.dev@icloud.com");
+    await u.click(switchBtn);
+    await waitFor(async () => {
+      const next = await api.appState();
+      expect(next.identity.transport.kind).toBe("smtp");
+      current = next.identity;
+    });
+    rerender(
+      <ToastProvider>
+        <TooltipProvider>
+          <Accounts name={current.name} email={current.email} identity={current} onUseRelay={() => {}} />
+        </TooltipProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByText("Used for patches")).toBeInTheDocument();
   });
 });

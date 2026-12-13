@@ -20,6 +20,7 @@ import type {
   ProviderInfo,
 } from "./mailTypes";
 import { checkReply, quoteForReply } from "./mailText";
+import { adoptMockSmtp } from "./mock";
 
 const now = () => Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -321,7 +322,37 @@ export async function mailMockInvoke<T>(cmd: string, args: Record<string, unknow
           last_sync: now(),
         };
         ACCOUNTS = [...ACCOUNTS.filter((x) => x.login !== acct.login), acct];
+        if (acct.auth !== "oauth2") {
+          adoptMockSmtp(
+            {
+              name: acct.display_name,
+              email: acct.default_from,
+              server: acct.smtp.host,
+              port: acct.smtp.port,
+              encryption: acct.smtp.security === "implicit_tls" ? "ssl" : acct.smtp.security === "start_tls" ? "tls" : "plain",
+              user: acct.login,
+            },
+            false,
+          );
+        }
         return acct;
+      }
+      case "mail_use_for_patches": {
+        const acct = ACCOUNTS.find((x) => x.id === a.id);
+        if (!acct) throw new Error("No such account.");
+        if (acct.auth === "oauth2") throw new Error("Sending patches with b4 needs an app password (OAuth sign-in isn't supported for patch sending yet).");
+        adoptMockSmtp(
+          {
+            name: acct.display_name,
+            email: acct.default_from,
+            server: acct.smtp.host,
+            port: acct.smtp.port,
+            encryption: acct.smtp.security === "implicit_tls" ? "ssl" : acct.smtp.security === "start_tls" ? "tls" : "plain",
+            user: acct.login,
+          },
+          true,
+        );
+        return undefined;
       }
       case "mail_remove_account":
         ACCOUNTS = ACCOUNTS.filter((x) => x.id !== a.id);

@@ -629,21 +629,37 @@ pub async fn mail_save_account(
     blocking(move || m.save_account(setup, secret)).await
 }
 
-/// If patches have no way out yet, use this account's SMTP for them too, as
-/// the chosen From (the login stays the SMTP user: the iCloud alias split).
+/// If patches have no working way out yet, use this account's SMTP for them too,
+/// as the chosen From (the login stays the SMTP user: the iCloud alias split).
 fn adopt_for_patches(m: &MailCtx, s: &Stored, password: Option<&str>) -> CmdResult<()> {
+    adopt_account_for_patches(m, s, password, false)
+}
+
+fn adopt_account_for_patches(
+    m: &MailCtx,
+    s: &Stored,
+    password: Option<&str>,
+    force: bool,
+) -> CmdResult<()> {
     if matches!(s.account.auth, connect::AuthMethod::OAuth2 { .. }) {
+        if force {
+            return Err("Sending patches with b4 needs an app password (OAuth sign-in isn't supported for patch sending yet).".into());
+        }
         return Ok(());
     }
     let ident = s.account.identity_for(&s.default_from).cloned();
     let mut st = m.app.settings.lock().unwrap();
-    let ours = match &st.identity.transport {
-        Transport::None => true,
-        Transport::Smtp { user, .. } => user.eq_ignore_ascii_case(&s.account.login),
-        Transport::WebRelay { .. } => false,
-    };
-    if !ours {
-        return Ok(());
+    if !force {
+        let ours = match &st.identity.transport {
+            Transport::None => true,
+            Transport::Smtp { user, .. } => user.eq_ignore_ascii_case(&s.account.login),
+            Transport::WebRelay { verified, .. } => {
+                !*verified || secrets::get(&format!("patatt:{}", st.identity.email)).is_none()
+            }
+        };
+        if !ours {
+            return Ok(());
+        }
     }
     let pw = match password {
         Some(p) => p.to_string(),
@@ -675,6 +691,12 @@ fn adopt_for_patches(m: &MailCtx, s: &Stored, password: Option<&str>) -> CmdResu
     }
     secrets::set(&format!("smtp:{}", s.default_from), &pw)?;
     m.app.save_settings()
+}
+
+#[tauri::command]
+pub fn mail_use_for_patches(m: M<'_>, id: String) -> CmdResult<()> {
+    let s = m.account(&id)?;
+    adopt_account_for_patches(&m, &s, None, true)
 }
 
 #[tauri::command]

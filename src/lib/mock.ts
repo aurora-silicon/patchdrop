@@ -384,6 +384,20 @@ function preview(r: ApprovalRequest): SendPreview {
   return { request: r, submission: s, rendered: r.kind === "thread_reply" ? [] : rendered, reply: r.kind === "thread_reply" ? s.reply_draft : null, warnings, blockers };
 }
 
+export function adoptMockSmtp(
+  acct: { name: string; email: string; server: string; port: number; encryption: "tls" | "ssl" | "plain"; user: string },
+  force: boolean,
+) {
+  const t = db.state.identity.transport;
+  if (!force && t.kind === "web_relay" && t.verified) return;
+  if (!force && t.kind === "smtp" && t.user.toLowerCase() !== acct.user.toLowerCase()) return;
+  db.state.identity = {
+    name: acct.name || db.state.identity.name,
+    email: acct.email,
+    transport: { kind: "smtp", server: acct.server, port: acct.port, encryption: acct.encryption, user: acct.user },
+  };
+}
+
 export async function mockPick(directory: boolean): Promise<string[]> {
   return directory ? ["/home/dev/src/linux"] : ["/home/dev/patches/0001-drm-radeon-load-VCE-firmware-before-starting-the-ring.patch"];
 }
