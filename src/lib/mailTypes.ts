@@ -94,6 +94,7 @@ export interface ProbeReport {
   ok: boolean;
   steps: ProbeStep[];
   untrusted_cert?: UntrustedCert | null;
+  accepted_login?: string | null;
 }
 
 export type Verdict = "good" | "warn" | "bad";

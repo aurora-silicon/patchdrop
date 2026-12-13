@@ -99,6 +99,19 @@ describe("LinkAccount", () => {
     expect(screen.queryByTestId("icloud-login-warning")).toBeNull();
   });
 
+  it("persists the accepted bare iCloud login returned by probe", async () => {
+    const u = userEvent.setup();
+    let linked: { login: string; default_from: string } | null = null;
+    wrap(<LinkAccount defaultName="Pat Developer" defaultEmail="pat@patchdrop.example" onLinked={(a) => (linked = a)} />);
+    await u.click(screen.getByTestId("la-find"));
+    await u.type(await screen.findByLabelText(/primary iCloud address/), "pat.dev@icloud.com");
+    await u.type(screen.getByLabelText("App password"), "bare-only");
+    await u.click(screen.getByTestId("la-test"));
+    await waitFor(() => expect(screen.getByTestId("la-save")).toBeEnabled());
+    await u.click(screen.getByTestId("la-save"));
+    await waitFor(() => expect(linked).toMatchObject({ login: "pat.dev", default_from: "pat@patchdrop.example" }));
+  });
+
   it("asks before trusting a self-signed certificate", async () => {
     const u = userEvent.setup();
     wrap(<LinkAccount defaultName="Pat Developer" defaultEmail="pat@selfhosted.test" onLinked={() => {}} />);

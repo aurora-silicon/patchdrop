@@ -499,6 +499,7 @@ fn icloud_third_party_apple_id_message_and_local_part_retry() {
         &o,
     );
     assert!(i_bare.ok(), "{:#?}", i_bare.failure);
+    assert_eq!(i_bare.accepted_login.as_deref(), Some("jane"));
     let s_bare = probe_smtp(
         &Endpoint::new("smtp.mail.me.com", bare_smtp.port, Security::StartTls),
         "jane@icloud.com",
@@ -507,8 +508,21 @@ fn icloud_third_party_apple_id_message_and_local_part_retry() {
         &o,
     );
     assert!(s_bare.ok(), "{:#?}", s_bare.failure);
-    assert_no_secret(&i_bare, &["abcd-efgh-ijkl-mnop"]);
-    assert_no_secret(&s_bare, &["abcd-efgh-ijkl-mnop"]);
+    assert_eq!(s_bare.accepted_login.as_deref(), Some("jane"));
+    assert_no_secret(
+        &i_bare,
+        &[
+            "abcd-efgh-ijkl-mnop",
+            &plain_blob("jane", "abcd-efgh-ijkl-mnop"),
+        ],
+    );
+    assert_no_secret(
+        &s_bare,
+        &[
+            "abcd-efgh-ijkl-mnop",
+            &plain_blob("jane", "abcd-efgh-ijkl-mnop"),
+        ],
+    );
 }
 
 #[test]

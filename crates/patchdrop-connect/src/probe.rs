@@ -177,6 +177,10 @@ pub struct ProbeReport {
     pub capabilities: Vec<String>,
     /// SASL mechanisms the server offers.
     pub auth_mechanisms: Vec<String>,
+    /// The username that authenticated (may differ from the input login when
+    /// iCloud password auth falls back to the bare name part).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_login: Option<String>,
     /// Redacted protocol transcript.
     pub transcript: Vec<String>,
 }
@@ -261,6 +265,11 @@ fn new_ctx<'a>(
         redactor.add(s.expose());
         let b64 = base64::engine::general_purpose::STANDARD;
         redactor.add(&b64.encode(format!("\0{login}\0{}", s.expose())));
+        if provider.map(|p| p.id) == Some("icloud") {
+            if let Some(bare) = icloud_local_part(login) {
+                redactor.add(&b64.encode(format!("\0{bare}\0{}", s.expose())));
+            }
+        }
         redactor.add(&b64.encode(xoauth2_raw(login, s.expose())));
     }
     Ctx {
@@ -277,6 +286,7 @@ fn new_ctx<'a>(
             certificate: None,
             capabilities: Vec::new(),
             auth_mechanisms: Vec::new(),
+            accepted_login: None,
             transcript: Vec::new(),
         },
     }
@@ -774,6 +784,7 @@ fn imap_auth(
     let login = cx.login.clone();
     match imap_auth_once(cx, conn, im, cred, caps, &login)? {
         Ok(()) => {
+            cx.report.accepted_login = Some(login.clone());
             cx.ok(Step::Auth, format!("Signed in as {login}."));
             Ok(())
         }
@@ -783,6 +794,7 @@ fn imap_auth(
             {
                 if let Some(bare) = icloud_local_part(&login) {
                     if let Ok(Ok(())) = imap_auth_once(cx, conn, im, cred, caps, bare) {
+                        cx.report.accepted_login = Some(bare.to_string());
                         cx.ok(Step::Auth, format!("Signed in as {bare}."));
                         return Ok(());
                     }
@@ -1136,6 +1148,7 @@ fn smtp_auth(
     let login = cx.login.clone();
     let r = smtp_auth_once(cx, conn, cred, mechs, &login)?;
     if r.code == 235 {
+        cx.report.accepted_login = Some(login.clone());
         cx.ok(Step::Auth, format!("Signed in as {login}."));
         return Ok(());
     }
@@ -1154,6 +1167,7 @@ fn smtp_auth(
         if let Some(bare) = icloud_local_part(&login) {
             if let Ok(r2) = smtp_auth_once(cx, conn, cred, mechs, bare) {
                 if r2.code == 235 {
+                    cx.report.accepted_login = Some(bare.to_string());
                     cx.ok(Step::Auth, format!("Signed in as {bare}."));
                     return Ok(());
                 }

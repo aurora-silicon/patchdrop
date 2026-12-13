@@ -152,11 +152,21 @@ export function LinkAccount({ defaultName, defaultEmail, onLinked, onUseRelay }:
     identities: s.identities.map((i) => ({ ...i, name, kind: aliasKind(i.email, s.login || email) })),
   });
 
+  const applyReports = (reps: ProbeReport[], base: AccountSetup) => {
+    setReports(reps);
+    if (reps.every((r) => r.ok)) {
+      const accepted = reps.find((r) => r.accepted_login)?.accepted_login;
+      if (accepted && accepted !== base.login) {
+        setSetup((cur) => (cur ? { ...cur, login: accepted } : cur));
+      }
+    }
+  };
+
   const test = async () => {
     if (!setup) return;
     setBusy("Testing the connection (nothing is sent)…");
     try {
-      setReports(await mailApi.probe(withIdentities(setup), secret));
+      applyReports(await mailApi.probe(withIdentities(setup), secret), setup);
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -338,7 +348,7 @@ export function LinkAccount({ defaultName, defaultEmail, onLinked, onUseRelay }:
                     const s = await mailApi.trustCert(setup, untrusted.service, untrusted.untrusted_cert!.sha256);
                     setSetup(s);
                     setTrustTick(false);
-                    setReports(await mailApi.probe(withIdentities(s), secret));
+                    applyReports(await mailApi.probe(withIdentities(s), secret), s);
                   }}
                 >
                   Trust this certificate and test again
