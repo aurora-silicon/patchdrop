@@ -134,8 +134,14 @@ function probe(setup: AccountSetup, secret: string): ProbeReport[] {
   const imapCert = setup.imap.host.includes("selfhosted") && !setup.imap.trusted_cert_sha256;
   const bad = secret === "wrong";
   const icloud = setup.provider === "icloud";
+  const icloudNonMailLogin =
+    icloud &&
+    setup.login.includes("@") &&
+    !["icloud.com", "me.com", "mac.com"].includes(setup.login.split("@").pop()?.toLowerCase() ?? "");
   const authFail = icloud
-    ? "iCloud refused the password. iCloud needs an app-specific password (not your Apple Account password), and you sign in with your primary iCloud address."
+    ? icloudNonMailLogin
+      ? "Your sign-in was refused. iCloud Mail signs in with your @icloud.com address (Settings > Apple Account > iCloud > iCloud Mail on a Mac/iPhone shows it) and an app-specific password, not your Apple ID email."
+      : "iCloud refused the password. iCloud needs an app-specific password (not your Apple Account password), and you sign in with your primary iCloud address."
     : "The server refused the password. Check it, or create a new app password.";
   const imap: ProbeReport = {
     service: "imap",

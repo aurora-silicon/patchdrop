@@ -213,6 +213,17 @@ export function LinkAccount({ defaultName, defaultEmail, onLinked, onUseRelay }:
                 <Label htmlFor="la-login">{p?.id === "icloud" ? "Your primary iCloud address (the one you sign in with)" : "Sign-in name"}</Label>
                 <Input id="la-login" value={setup.login} onChange={(e) => setSetup({ ...setup, login: e.target.value.trim() })} placeholder={p?.id === "icloud" ? "name@icloud.com" : email} autoComplete="username" />
                 {p?.id === "icloud" && <span className="text-xs text-muted-foreground">iCloud signs in with this address but sends as {email}.</span>}
+                {p?.id === "icloud" &&
+                  setup.login.includes("@") &&
+                  !["icloud.com", "me.com", "mac.com"].includes(setup.login.split("@").pop()?.toLowerCase() ?? "") && (
+                    <p
+                      role="alert"
+                      data-testid="icloud-login-warning"
+                      className="mt-1 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-xs text-foreground"
+                    >
+                      iCloud Mail signs in with your @icloud.com address (Settings &gt; Apple Account &gt; iCloud &gt; iCloud Mail on a Mac/iPhone shows it), not your Apple ID email.
+                    </p>
+                  )}
               </div>
             )}
 

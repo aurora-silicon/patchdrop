@@ -442,6 +442,76 @@ fn icloud_wrong_password_message() {
 }
 
 #[test]
+fn icloud_third_party_apple_id_message_and_local_part_retry() {
+    let pki = Pki::ca_signed(&["imap.mail.me.com", "smtp.mail.me.com"]);
+    let (imap, smtp) = icloud_servers(&pki, 1);
+    let r = resolver(&["imap.mail.me.com", "smtp.mail.me.com"]);
+    let o = opts(&r, Some(&pki));
+    let pw_ok = pw("abcd-efgh-ijkl-mnop");
+
+    // Non-iCloud Apple ID fails and does not echo it as the primary iCloud address.
+    let i = probe_imap(
+        &Endpoint::new("imap.mail.me.com", imap.port, Security::ImplicitTls),
+        "jane@gmail.com",
+        &pw_ok,
+        &o,
+    );
+    let f = i.failure.as_ref().unwrap();
+    assert_eq!(f.kind, FailureKind::AuthRejected);
+    assert!(!f.message.contains("jane@gmail.com"), "{}", f.message);
+    assert!(f.message.contains("@icloud.com"), "{}", f.message);
+    assert!(
+        f.message
+            .contains("Settings > Apple Account > iCloud > iCloud Mail"),
+        "{}",
+        f.message
+    );
+
+    let s = probe_smtp(
+        &Endpoint::new("smtp.mail.me.com", smtp.port, Security::StartTls),
+        "jane@gmail.com",
+        &pw_ok,
+        "jane@example.dev",
+        &o,
+    );
+    let f = s.failure.as_ref().unwrap();
+    assert_eq!(f.kind, FailureKind::AuthRejected);
+    assert!(!f.message.contains("jane@gmail.com"), "{}", f.message);
+    assert!(f.message.contains("@icloud.com"), "{}", f.message);
+
+    // Server that only accepts the bare name part succeeds via iCloud local-part retry.
+    let bare_imap = common::imap(
+        MockConfig::new(Mode::ImplicitTls).user("jane", "abcd-efgh-ijkl-mnop"),
+        Some(&pki),
+        1,
+    );
+    let bare_smtp = common::smtp(
+        MockConfig::new(Mode::StartTls)
+            .user("jane", "abcd-efgh-ijkl-mnop")
+            .may_send_as("jane", "jane@example.dev"),
+        Some(&pki),
+        1,
+    );
+    let i_bare = probe_imap(
+        &Endpoint::new("imap.mail.me.com", bare_imap.port, Security::ImplicitTls),
+        "jane@icloud.com",
+        &pw_ok,
+        &o,
+    );
+    assert!(i_bare.ok(), "{:#?}", i_bare.failure);
+    let s_bare = probe_smtp(
+        &Endpoint::new("smtp.mail.me.com", bare_smtp.port, Security::StartTls),
+        "jane@icloud.com",
+        &pw_ok,
+        "jane@example.dev",
+        &o,
+    );
+    assert!(s_bare.ok(), "{:#?}", s_bare.failure);
+    assert_no_secret(&i_bare, &["abcd-efgh-ijkl-mnop"]);
+    assert_no_secret(&s_bare, &["abcd-efgh-ijkl-mnop"]);
+}
+
+#[test]
 fn generic_wrong_password_message() {
     let pki = Pki::ca_signed(&["mail.example.test"]);
     let m = common::smtp(

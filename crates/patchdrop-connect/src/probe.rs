@@ -742,6 +742,28 @@ fn imap_session(cx: &mut Ctx, conn: &mut Conn, cred: &Credential) -> Result<(), 
     Ok(())
 }
 
+fn is_icloud_mail_domain(login: &str) -> bool {
+    let trimmed = login.trim();
+    match trimmed.rsplit_once('@') {
+        Some((_, domain)) => matches!(
+            domain.to_ascii_lowercase().as_str(),
+            "icloud.com" | "me.com" | "mac.com"
+        ),
+        None => true,
+    }
+}
+
+fn icloud_local_part(login: &str) -> Option<&str> {
+    let (local, domain) = login.trim().rsplit_once('@')?;
+    if local.is_empty() {
+        return None;
+    }
+    match domain.to_ascii_lowercase().as_str() {
+        "icloud.com" | "me.com" | "mac.com" => Some(local),
+        _ => None,
+    }
+}
+
 fn imap_auth(
     cx: &mut Ctx,
     conn: &mut Conn,
@@ -749,16 +771,45 @@ fn imap_auth(
     cred: &Credential,
     caps: &[String],
 ) -> Result<(), Fail> {
+    let login = cx.login.clone();
+    match imap_auth_once(cx, conn, im, cred, caps, &login)? {
+        Ok(()) => {
+            cx.ok(Step::Auth, format!("Signed in as {login}."));
+            Ok(())
+        }
+        Err(first_done) => {
+            if cx.provider.map(|p| p.id) == Some("icloud")
+                && matches!(cred, Credential::Password(_))
+            {
+                if let Some(bare) = icloud_local_part(&login) {
+                    if let Ok(Ok(())) = imap_auth_once(cx, conn, im, cred, caps, bare) {
+                        cx.ok(Step::Auth, format!("Signed in as {bare}."));
+                        return Ok(());
+                    }
+                }
+            }
+            Err(auth_rejected(cx, cred, &first_done))
+        }
+    }
+}
+
+fn imap_auth_once(
+    cx: &mut Ctx,
+    conn: &mut Conn,
+    im: &mut Imap,
+    cred: &Credential,
+    caps: &[String],
+    login: &str,
+) -> Result<Result<(), String>, Fail> {
     let b64 = base64::engine::general_purpose::STANDARD;
     let sasl_ir = has_cap(caps, "SASL-IR");
-    let login = cx.login.clone();
     let tag = im.next_tag();
     let (mech, blob) = match cred {
         Credential::OAuth2Token(t) => {
             if !has_cap(caps, "AUTH=XOAUTH2") {
                 return Err(auth_unsupported(cx, "XOAUTH2", caps));
             }
-            ("XOAUTH2", b64.encode(xoauth2_raw(&login, t.expose())))
+            ("XOAUTH2", b64.encode(xoauth2_raw(login, t.expose())))
         }
         Credential::Password(p) => {
             if has_cap(caps, "AUTH=PLAIN") {
@@ -769,7 +820,7 @@ fn imap_auth(
                 return Err(auth_unsupported(cx, "PLAIN or LOGIN", caps));
             }
         }
-        Credential::None => return Ok(()),
+        Credential::None => return Ok(Ok(())),
     };
     let done = if mech == "LOGIN" {
         let Credential::Password(p) = cred else {
@@ -781,10 +832,10 @@ fn imap_auth(
             Step::Auth,
             &format!(
                 "{tag} LOGIN {} {}",
-                imap_quote(&login),
+                imap_quote(login),
                 imap_quote(p.expose())
             ),
-            Some(&format!("{tag} LOGIN {} ********", imap_quote(&login))),
+            Some(&format!("{tag} LOGIN {} ********", imap_quote(login))),
         )?;
         imap_until_tagged(cx, conn, Step::Auth, &tag)?.1
     } else {
@@ -840,10 +891,10 @@ fn imap_auth(
         }
     };
     if done.to_ascii_uppercase().starts_with("OK") {
-        cx.ok(Step::Auth, format!("Signed in as {login}."));
-        return Ok(());
+        Ok(Ok(()))
+    } else {
+        Ok(Err(done))
     }
-    Err(auth_rejected(cx, cred, &done))
 }
 
 fn auth_unsupported(cx: &Ctx, wanted: &str, caps: &[String]) -> Fail {
@@ -882,6 +933,7 @@ fn auth_rejected(cx: &Ctx, cred: &Credential, server: &str) -> Fail {
         );
     }
     let message = match cx.provider.map(|p| p.id) {
+        Some("icloud") if !is_icloud_mail_domain(login) => "Your sign-in was refused. iCloud Mail signs in with your @icloud.com address (Settings > Apple Account > iCloud > iCloud Mail on a Mac/iPhone shows it) and an app-specific password (account.apple.com under Sign-In and Security > App-Specific Passwords), not your Apple ID email.".to_string(),
         Some("icloud") => format!(
             "Your password was refused. iCloud needs an app-specific password, not your Apple Account password: create one at account.apple.com under Sign-In and Security > App-Specific Passwords. Sign in with your primary iCloud address ({login}), even if you send from an alias or a custom domain."
         ),
@@ -1081,16 +1133,52 @@ fn smtp_auth(
     cred: &Credential,
     mechs: &[String],
 ) -> Result<(), Fail> {
+    let login = cx.login.clone();
+    let r = smtp_auth_once(cx, conn, cred, mechs, &login)?;
+    if r.code == 235 {
+        cx.ok(Step::Auth, format!("Signed in as {login}."));
+        return Ok(());
+    }
+    if r.code == 530 && cx.ep.security == Security::Plain {
+        return Err(cx.fail(
+            Step::Auth,
+            FailureKind::AuthUnsupported,
+            format!(
+                "{} wants an encrypted connection before signing in. Choose STARTTLS.",
+                cx.host()
+            ),
+            r.text(),
+        ));
+    }
+    if cx.provider.map(|p| p.id) == Some("icloud") && matches!(cred, Credential::Password(_)) {
+        if let Some(bare) = icloud_local_part(&login) {
+            if let Ok(r2) = smtp_auth_once(cx, conn, cred, mechs, bare) {
+                if r2.code == 235 {
+                    cx.ok(Step::Auth, format!("Signed in as {bare}."));
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(auth_rejected(cx, cred, &format!("{} {}", r.code, r.text())))
+}
+
+fn smtp_auth_once(
+    cx: &mut Ctx,
+    conn: &mut Conn,
+    cred: &Credential,
+    mechs: &[String],
+    login: &str,
+) -> Result<Reply, Fail> {
     let b64 = base64::engine::general_purpose::STANDARD;
     let has = |m: &str| mechs.iter().any(|x| x == m);
-    let login = cx.login.clone();
     let caps_for_msg: Vec<String> = mechs.iter().map(|m| format!("AUTH={m}")).collect();
     let r = match cred {
         Credential::OAuth2Token(t) => {
             if !has("XOAUTH2") {
                 return Err(auth_unsupported(cx, "XOAUTH2", &caps_for_msg));
             }
-            let blob = b64.encode(xoauth2_raw(&login, t.expose()));
+            let blob = b64.encode(xoauth2_raw(login, t.expose()));
             let mut r = smtp_cmd(
                 cx,
                 conn,
@@ -1124,7 +1212,7 @@ fn smtp_auth(
                 if r.code != 334 {
                     r
                 } else {
-                    let r = smtp_cmd(cx, conn, Step::Auth, &b64.encode(&login), None)?;
+                    let r = smtp_cmd(cx, conn, Step::Auth, &b64.encode(login), None)?;
                     if r.code != 334 {
                         r
                     } else {
@@ -1141,24 +1229,14 @@ fn smtp_auth(
                 return Err(auth_unsupported(cx, "PLAIN or LOGIN", &caps_for_msg));
             }
         }
-        Credential::None => return Ok(()),
+        Credential::None => {
+            return Ok(Reply {
+                code: 235,
+                lines: vec![],
+            });
+        }
     };
-    if r.code == 235 {
-        cx.ok(Step::Auth, format!("Signed in as {login}."));
-        return Ok(());
-    }
-    if r.code == 530 && cx.ep.security == Security::Plain {
-        return Err(cx.fail(
-            Step::Auth,
-            FailureKind::AuthUnsupported,
-            format!(
-                "{} wants an encrypted connection before signing in. Choose STARTTLS.",
-                cx.host()
-            ),
-            r.text(),
-        ));
-    }
-    Err(auth_rejected(cx, cred, &format!("{} {}", r.code, r.text())))
+    Ok(r)
 }
 
 fn smtp_send_as(cx: &mut Ctx, conn: &mut Conn, from: &str) -> Result<(), Fail> {
@@ -1267,5 +1345,22 @@ mod tests {
         let f = rep.failure.unwrap();
         assert_eq!(f.kind, FailureKind::PlainRefused);
         assert_eq!(f.step, Step::Dns);
+    }
+
+    #[test]
+    fn icloud_login_domain_and_local_part() {
+        assert!(is_icloud_mail_domain("jane@icloud.com"));
+        assert!(is_icloud_mail_domain("jane@ME.COM"));
+        assert!(is_icloud_mail_domain("jane@mac.com"));
+        assert!(is_icloud_mail_domain("jane"));
+        assert!(!is_icloud_mail_domain("jane@gmail.com"));
+        assert!(!is_icloud_mail_domain("jane@example.org"));
+
+        assert_eq!(icloud_local_part("jane@icloud.com"), Some("jane"));
+        assert_eq!(icloud_local_part("jane@me.com"), Some("jane"));
+        assert_eq!(icloud_local_part("jane@mac.com"), Some("jane"));
+        assert_eq!(icloud_local_part("jane"), None);
+        assert_eq!(icloud_local_part("jane@gmail.com"), None);
+        assert_eq!(icloud_local_part("@icloud.com"), None);
     }
 }

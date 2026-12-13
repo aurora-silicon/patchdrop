@@ -83,6 +83,20 @@ describe("LinkAccount", () => {
     await waitFor(() => expect(linked).toMatchObject({ login: "pat.dev@icloud.com", default_from: "pat@patchdrop.example" }));
   });
 
+  it("warns before testing when a non-iCloud Apple ID is entered for iCloud Mail", async () => {
+    const u = userEvent.setup();
+    wrap(<LinkAccount defaultName="Pat Developer" defaultEmail="pat@patchdrop.example" onLinked={() => {}} />);
+    await u.click(screen.getByTestId("la-find"));
+    const login = await screen.findByLabelText(/primary iCloud address/);
+    await u.type(login, "pat@gmail.com");
+    expect(screen.getByTestId("icloud-login-warning")).toHaveTextContent(
+      "iCloud Mail signs in with your @icloud.com address (Settings > Apple Account > iCloud > iCloud Mail on a Mac/iPhone shows it), not your Apple ID email.",
+    );
+    await u.clear(login);
+    await u.type(login, "pat@icloud.com");
+    expect(screen.queryByTestId("icloud-login-warning")).toBeNull();
+  });
+
   it("asks before trusting a self-signed certificate", async () => {
     const u = userEvent.setup();
     wrap(<LinkAccount defaultName="Pat Developer" defaultEmail="pat@selfhosted.test" onLinked={() => {}} />);
