@@ -415,6 +415,158 @@ Reviewed-by: Alex Maintainer <alex@example.org>\n"
     assert!(!sub.worktree.exists());
 }
 
+/// Checking for replies (the app does it every 15 minutes) while a new version
+/// is still unsent only finds the older version's thread: the new version stays
+/// a draft, and the tags it was made with don't come back as new ones. A tag
+/// given after the reroll is still collected.
+#[test]
+fn checking_for_replies_keeps_an_unsent_version_a_draft() {
+    let Some(b4) = find_b4() else {
+        eprintln!("SKIP: b4 not found (set PATCHDROP_B4)");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let tree = kernel_tree(tmp.path());
+    let smtp = MockSmtp::start();
+    let http = MockHttp::start();
+    let (hub, _) = hub(tmp.path(), smtp.port, &http, b4);
+    hub.lock().kernel_tree = Some(tree);
+    let p = patch_file(tmp.path(), "0001-foo.patch", ME);
+    let id = hub
+        .stage_patch(
+            StageRequest {
+                paths: vec![p],
+                ..Default::default()
+            },
+            "ui",
+        )
+        .expect("stage")
+        .id;
+    let submit = |version: u32| -> String {
+        hub.certify_dco(&id, tick(version)).expect("certify");
+        let req = hub
+            .request_user_send_approval(&id, SendKind::SubmitToMaintainers, "", "ui")
+            .unwrap();
+        let out = hub.confirm_send(&req.id, &SendSecrets::default());
+        out.expect("send").msgid.expect("msgid recorded")
+    };
+    let lore = |msgid: &str| {
+        format!(
+            "/all/{}/t.mbox.gz",
+            patchdrop_core::lore::encode_msgid(msgid)
+        )
+    };
+    let reply = |from: &str, msgid: &str, parent: &str, prefix: &str, tag: &str| {
+        format!(
+            "From mboxrd@z Thu Jan  1 00:00:00 1970\nFrom: {from}\n\
+Subject: Re: [{prefix}] foo: return an error when the device is absent\n\
+Date: Sat, 28 Nov 2026 12:00:00 +0000\nMessage-ID: <{msgid}>\n\
+In-Reply-To: <{parent}>\nReferences: <{parent}>\n\nLooks good.\n\n{tag}\n"
+        )
+    };
+    let pending = |s: &patchdrop_core::model::Submission| {
+        let mut v: Vec<String> = s
+            .pending_trailers
+            .iter()
+            .map(|t| t.trailer.line())
+            .collect();
+        v.sort();
+        v
+    };
+    let alex = "Reviewed-by: Alex Maintainer <alex@example.org>";
+    let tess = "Tested-by: Tess Tester <tess@example.org>";
+    let rita = "Acked-by: Rita Reviewer <rita@example.org>";
+
+    // --- v1 goes out and is reviewed
+    let v1 = submit(1);
+    let mut thread = format!(
+        "From mboxrd@z Thu Jan  1 00:00:00 1970\n{}\n",
+        smtp.delivered()[0].data
+    );
+    thread.push_str(&reply(
+        "Alex Maintainer <alex@example.org>",
+        "alex-r1@example.org",
+        &v1,
+        "PATCH",
+        alex,
+    ));
+    http.set(&lore(&v1), &thread);
+    let s = hub.sync(&id).unwrap();
+    assert_eq!(
+        (s.status, pending(&s)),
+        (Status::Acked, vec![alex.to_string()])
+    );
+
+    // --- v2 is made with the tag; checking for replies before it is sent
+    let s = hub
+        .reroll(&id, vec![], None, "Reworded the commit message")
+        .expect("reroll");
+    assert!(
+        s.patches[0].message.contains(alex),
+        "{}",
+        s.patches[0].message
+    );
+    let s = hub.sync(&id).unwrap();
+    assert_eq!(s.status, Status::Draft, "v2 isn't sent: it stays a draft");
+    assert!(
+        s.pending_trailers.is_empty(),
+        "v2 already carries it: {:?}",
+        pending(&s)
+    );
+    // A tag given on v1 after v2 was made is new, though.
+    thread.push_str(&reply(
+        "Tess Tester <tess@example.org>",
+        "tess-t1@example.org",
+        &v1,
+        "PATCH",
+        tess,
+    ));
+    http.set(&lore(&v1), &thread);
+    let s = hub.sync(&id).unwrap();
+    assert_eq!(
+        (s.status, pending(&s)),
+        (Status::Draft, vec![tess.to_string()])
+    );
+
+    // --- v2 goes out and is acked: the thread decides the status again
+    let v2 = submit(2);
+    thread.push_str(&format!(
+        "From mboxrd@z Thu Jan  1 00:00:00 1970\n{}\n",
+        smtp.delivered()[1].data
+    ));
+    thread.push_str(&reply(
+        "Rita Reviewer <rita@example.org>",
+        "rita-a2@example.org",
+        &v2,
+        "PATCH v2",
+        rita,
+    ));
+    http.set(&lore(&v1), &thread);
+    http.set(&lore(&v2), &thread);
+    let s = hub.sync(&id).unwrap();
+    assert_eq!(s.status, Status::Acked);
+    assert_eq!(pending(&s), [rita, tess]);
+
+    // --- v3 collects those two and carries all three, once each
+    let s = hub.reroll(&id, vec![], None, "").expect("reroll");
+    assert!(
+        s.changelog.contains("- Collected 2 review tags\n"),
+        "{}",
+        s.changelog
+    );
+    for t in [alex, tess, rita] {
+        assert_eq!(
+            s.patches[0].message.matches(t).count(),
+            1,
+            "{}",
+            s.patches[0].message
+        );
+    }
+    let s = hub.sync(&id).unwrap();
+    assert_eq!(s.status, Status::Draft);
+    assert!(s.pending_trailers.is_empty(), "{:?}", pending(&s));
+}
+
 /// Sending someone else's patch: their authorship and sign-off are kept, the
 /// sender's sign-off goes last and only after the human certified the DCO.
 #[test]

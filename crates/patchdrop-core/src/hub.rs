@@ -11,7 +11,7 @@ use crate::maintainers::{Field, Recipient};
 use crate::model::*;
 use crate::patch::Mode;
 use crate::reply::{self, ReplyDraft};
-use crate::thread::{build_view, Message, ThreadView};
+use crate::thread::{build_view, HarvestedTrailer, Message, Status, ThreadView};
 use crate::util::now;
 use crate::workspace::{CoreError, Rendered, Result, StageRequest, Workspace};
 use serde::{Deserialize, Serialize};
@@ -176,6 +176,25 @@ fn not_found(id: &str) -> CoreError {
     CoreError::Invalid(format!(
         "No submission with id '{id}'. Use list_submissions to see them."
     ))
+}
+
+/// Whether the series already has a collected tag on every patch a reroll
+/// adds it to: all of them for a tag on the cover letter, otherwise the patch
+/// with the title it was given on.
+fn carries(patches: &[PatchSummary], tag: &HarvestedTrailer) -> bool {
+    let to: Vec<&PatchSummary> = patches
+        .iter()
+        .filter(|p| tag.patch_index.is_none() || p.title == tag.patch_title)
+        .collect();
+    !to.is_empty()
+        && to.iter().all(|p| {
+            crate::patch::trailer_block(&p.message)
+                .iter()
+                .filter_map(|l| crate::patch::parse_trailer(l))
+                .any(|t| {
+                    t.key.eq_ignore_ascii_case(&tag.trailer.key) && t.value == tag.trailer.value
+                })
+        })
 }
 
 impl Hub {
@@ -410,10 +429,20 @@ impl Hub {
         self.lock().threads.insert(id.to_string(), all);
         self.with_sub(id, |_, s| {
             let current = s.version;
-            s.status = merge_status(
-                view.status,
-                pw.as_ref().and_then(|p| status_from_patchwork(&p.state)),
-            );
+            // A version made since the last send (a reroll) isn't on the list
+            // yet, and the thread is the older version's: it stays a draft.
+            let unsent = !s
+                .versions
+                .iter()
+                .any(|v| v.version == current && v.msgid.is_some());
+            s.status = if unsent {
+                Status::Draft
+            } else {
+                merge_status(
+                    view.status,
+                    pw.as_ref().and_then(|p| status_from_patchwork(&p.state)),
+                )
+            };
             s.ci = view.ci.clone();
             if let Some(p) = &pw {
                 let st = match p.check.as_str() {
@@ -452,6 +481,10 @@ impl Hub {
                 {
                     s.pending_trailers.push(t.clone());
                 }
+            }
+            if unsent {
+                // The reroll already put these in the new version.
+                s.pending_trailers.retain(|t| !carries(&s.patches, t));
             }
             s.human_replies = view.human_replies as u32;
             if new_count > prev_count && prev_count > 0 {
@@ -740,5 +773,56 @@ impl Backend for Hub {
             request: req.clone(),
         });
         Ok(req)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::patch::Trailer;
+
+    fn patch(title: &str, message: &str) -> PatchSummary {
+        PatchSummary {
+            index: 1,
+            title: title.into(),
+            subsystem: None,
+            files: vec![],
+            insertions: 0,
+            deletions: 0,
+            author: String::new(),
+            signed_off_by: vec![],
+            diff: String::new(),
+            message: message.into(),
+        }
+    }
+
+    fn tag(patch_index: Option<u32>, patch_title: &str) -> HarvestedTrailer {
+        HarvestedTrailer {
+            trailer: Trailer {
+                key: "Reviewed-by".into(),
+                value: "R <r@x>".into(),
+            },
+            given_by: "R".into(),
+            msgid: "r-1@x".into(),
+            patch_index,
+            patch_title: patch_title.into(),
+            version: 1,
+        }
+    }
+
+    #[test]
+    fn carries_looks_where_a_reroll_puts_the_tag() {
+        let with = "Fix.\n\nreviewed-by: R <r@x>\nSigned-off-by: A <a@x>";
+        let without = "Fix.\n\nSigned-off-by: A <a@x>";
+        let half = [patch("a: one", with), patch("a: two", without)];
+        let both = [patch("a: one", with), patch("a: two", with)];
+        // Given on the cover letter: every patch must have it.
+        assert!(!carries(&half, &tag(None, "a: the series")));
+        assert!(carries(&both, &tag(None, "a: the series")));
+        // Given on a patch: the patch with that title.
+        assert!(carries(&half, &tag(Some(1), "a: one")));
+        assert!(!carries(&half, &tag(Some(2), "a: two")));
+        // Retitled since, so a reroll can't place it: not carried.
+        assert!(!carries(&both, &tag(Some(1), "a: old title")));
     }
 }
