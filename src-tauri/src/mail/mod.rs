@@ -63,6 +63,9 @@ pub struct MailCtx {
     /// Separate from the submission gate: only `mail_confirm_send` consumes it.
     gate: ApprovalGate,
     pending: Mutex<HashMap<String, Pending>>,
+    /// Accepted login resolved during `mail_probe` (e.g. iCloud bare local part),
+    /// keyed by `(smtp_host_lower, input_login_lower)`.
+    resolved_logins: Mutex<HashMap<(String, String), String>>,
     /// lore.kernel.org (a mock server in tests).
     pub lore: String,
 }
@@ -93,6 +96,7 @@ impl MailCtx {
             cache: Mutex::new(None),
             gate: ApprovalGate::new(),
             pending: Mutex::new(HashMap::new()),
+            resolved_logins: Mutex::new(HashMap::new()),
             // A local lore mirror or mock (demos, offline testing); the public one otherwise.
             lore: std::env::var("PATCHDROP_LORE").unwrap_or_else(|_| LORE.into()),
         })
@@ -450,7 +454,8 @@ fn setup_credential(setup: &AccountSetup, secret: &str) -> CmdResult<connect::Cr
 }
 
 #[tauri::command]
-pub async fn mail_probe(setup: AccountSetup, secret: String) -> CmdResult<Vec<UiProbe>> {
+pub async fn mail_probe(m: M<'_>, setup: AccountSetup, secret: String) -> CmdResult<Vec<UiProbe>> {
+    let m = m.inner().clone();
     blocking(move || {
         if !secret.is_empty() {
             patchdrop_core::run::register_secret(secret.trim());
@@ -464,17 +469,47 @@ pub async fn mail_probe(setup: AccountSetup, secret: String) -> CmdResult<Vec<Ui
             .first()
             .map(|i| i.email.clone())
             .unwrap_or(setup.email.clone());
-        let mut out = vec![];
-        if !setup.imap.host.is_empty() {
-            out.push(ui_probe(
-                "imap",
-                &connect::probe_imap(&setup.imap, &setup.login, &cred, &opts),
-            ));
+        let mut imap_rep = if !setup.imap.host.is_empty() {
+            Some(connect::probe_imap(&setup.imap, &setup.login, &cred, &opts))
+        } else {
+            None
+        };
+        let smtp_login = imap_rep
+            .as_ref()
+            .and_then(|r| r.accepted_login.as_deref())
+            .unwrap_or(&setup.login)
+            .to_string();
+        let smtp_rep = connect::probe_smtp(&setup.smtp, &smtp_login, &cred, &from, &opts);
+        // If SMTP required a fallback login (e.g. iCloud bare local part) that differs
+        // from what IMAP used, re-verify IMAP with that login so the single saved login
+        // works for IMAP, SMTP, and b4 send.
+        if let (Some(ir), Some(s_login)) = (imap_rep.as_ref(), smtp_rep.accepted_login.as_deref()) {
+            if ir.ok() && smtp_rep.ok() && ir.accepted_login.as_deref() != Some(s_login) {
+                imap_rep = Some(connect::probe_imap(&setup.imap, s_login, &cred, &opts));
+            }
         }
-        out.push(ui_probe(
-            "smtp",
-            &connect::probe_smtp(&setup.smtp, &setup.login, &cred, &from, &opts),
-        ));
+        let all_ok = smtp_rep.ok() && imap_rep.as_ref().is_none_or(|r| r.ok());
+        if all_ok {
+            let key = (
+                setup.smtp.host.trim().to_ascii_lowercase(),
+                setup.login.trim().to_ascii_lowercase(),
+            );
+            let accepted = smtp_rep
+                .accepted_login
+                .as_deref()
+                .or_else(|| imap_rep.as_ref().and_then(|r| r.accepted_login.as_deref()));
+            let mut rl = m.resolved_logins.lock().unwrap();
+            if let Some(a) = accepted.filter(|a| !a.eq_ignore_ascii_case(setup.login.trim())) {
+                rl.insert(key, a.to_string());
+            } else {
+                rl.remove(&key);
+            }
+        }
+        let mut out = vec![];
+        if let Some(ir) = imap_rep.as_ref() {
+            out.push(ui_probe("imap", ir));
+        }
+        out.push(ui_probe("smtp", &smtp_rep));
         Ok(out)
     })
     .await
@@ -566,9 +601,20 @@ impl MailCtx {
     pub fn save_account(&self, setup: AccountSetup, secret: String) -> CmdResult<UiAccount> {
         let id = format!("acct-{}", patchdrop_core::util::random_id(8));
         let auth = auth_method(&setup)?;
+        let resolved_login = {
+            let key = (
+                setup.smtp.host.trim().to_ascii_lowercase(),
+                setup.login.trim().to_ascii_lowercase(),
+            );
+            self.resolved_logins
+                .lock()
+                .unwrap()
+                .remove(&key)
+                .unwrap_or_else(|| setup.login.trim().to_string())
+        };
         let account = connect::Account {
             id: id.clone(),
-            login: setup.login.trim().to_string(),
+            login: resolved_login,
             display_name: setup.name.trim().to_string(),
             imap: Some(setup.imap.clone()).filter(|e| !e.host.is_empty()),
             smtp: setup.smtp.clone(),
@@ -629,21 +675,37 @@ pub async fn mail_save_account(
     blocking(move || m.save_account(setup, secret)).await
 }
 
-/// If patches have no way out yet, use this account's SMTP for them too, as
-/// the chosen From (the login stays the SMTP user: the iCloud alias split).
+/// If patches have no working way out yet, use this account's SMTP for them too,
+/// as the chosen From (the login stays the SMTP user: the iCloud alias split).
 fn adopt_for_patches(m: &MailCtx, s: &Stored, password: Option<&str>) -> CmdResult<()> {
+    adopt_account_for_patches(m, s, password, false)
+}
+
+fn adopt_account_for_patches(
+    m: &MailCtx,
+    s: &Stored,
+    password: Option<&str>,
+    force: bool,
+) -> CmdResult<()> {
     if matches!(s.account.auth, connect::AuthMethod::OAuth2 { .. }) {
+        if force {
+            return Err("Sending patches with b4 needs an app password (OAuth sign-in isn't supported for patch sending yet).".into());
+        }
         return Ok(());
     }
     let ident = s.account.identity_for(&s.default_from).cloned();
     let mut st = m.app.settings.lock().unwrap();
-    let ours = match &st.identity.transport {
-        Transport::None => true,
-        Transport::Smtp { user, .. } => user.eq_ignore_ascii_case(&s.account.login),
-        Transport::WebRelay { .. } => false,
-    };
-    if !ours {
-        return Ok(());
+    if !force {
+        let ours = match &st.identity.transport {
+            Transport::None => true,
+            Transport::Smtp { user, .. } => user.eq_ignore_ascii_case(&s.account.login),
+            Transport::WebRelay { verified, .. } => {
+                !*verified || secrets::get(&format!("patatt:{}", st.identity.email)).is_none()
+            }
+        };
+        if !ours {
+            return Ok(());
+        }
     }
     let pw = match password {
         Some(p) => p.to_string(),
@@ -675,6 +737,12 @@ fn adopt_for_patches(m: &MailCtx, s: &Stored, password: Option<&str>) -> CmdResu
     }
     secrets::set(&format!("smtp:{}", s.default_from), &pw)?;
     m.app.save_settings()
+}
+
+#[tauri::command]
+pub fn mail_use_for_patches(m: M<'_>, id: String) -> CmdResult<()> {
+    let s = m.account(&id)?;
+    adopt_account_for_patches(&m, &s, None, true)
 }
 
 #[tauri::command]

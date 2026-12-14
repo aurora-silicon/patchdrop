@@ -662,6 +662,18 @@ fn auth_message(host: &str, login: &str, oauth: bool, detail: &str) -> String {
         );
     }
     if is_icloud(host, login) {
+        let is_icloud_addr = login
+            .rsplit_once('@')
+            .map(|(_, d)| {
+                matches!(
+                    d.to_ascii_lowercase().as_str(),
+                    "icloud.com" | "me.com" | "mac.com"
+                )
+            })
+            .unwrap_or(true);
+        if !is_icloud_addr {
+            return "iCloud didn't accept the sign-in. iCloud Mail signs in with your @icloud.com address (Settings > Apple Account > iCloud > iCloud Mail on a Mac/iPhone shows it) and an app-specific password from account.apple.com > Sign-In and Security > App-Specific Passwords, not your Apple ID email.".to_string();
+        }
         return format!(
             "iCloud didn't accept the login for {login}. Log in with your primary iCloud address (not an alias or custom-domain address) and an app-specific password from account.apple.com > Sign-In and Security > App-Specific Passwords."
         );

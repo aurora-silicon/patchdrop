@@ -53,17 +53,27 @@ export function Submissions({ subs, onOpen, onRefresh }: { subs: Submission[]; o
       ) : (
         <ul className="flex flex-col gap-3" aria-label="Submissions">
           {shown.map((s) => {
-            const sent = s.versions.filter((v) => v.sent_at).map((v) => v.sent_at!).sort().pop();
+            const sent = s.versions.filter((v) => v.sent_at).map((v) => v.sent_at!).sort((a, b) => a - b).pop();
+            const reflected = s.versions.filter((v) => v.reflected_at).map((v) => v.reflected_at!).sort((a, b) => a - b).pop();
             return (
               <li key={s.id}>
                 <Card className="transition-colors hover:border-primary/40">
                   <button type="button" onClick={() => onOpen(s)} className="flex w-full flex-col gap-2.5 p-4 text-left cursor-pointer" data-testid="submission-card">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 flex-col gap-1">
-                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <Badge variant="secondary">{s.mode === "rfc" ? "RFC" : "PATCH"} v{s.version}</Badge>
                           {s.patches.length > 1 && <span>{s.patches.length} patches</span>}
-                          <span>{sent ? `sent ${relTime(sent)}` : `updated ${relTime(s.updated)}`}</span>
+                          <span>
+                            {sent
+                              ? `sent ${relTime(sent)}`
+                              : reflected
+                                ? `Test sent (only to you) ${relTime(reflected)}`
+                                : `updated ${relTime(s.updated)}`}
+                          </span>
+                          {sent && reflected && reflected > sent && (
+                            <span>· Test sent (only to you) {relTime(reflected)}</span>
+                          )}
                         </div>
                         <span className="truncate font-medium">{s.title}</span>
                       </div>

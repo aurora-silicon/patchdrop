@@ -20,6 +20,7 @@ import type {
   ProviderInfo,
 } from "./mailTypes";
 import { checkReply, quoteForReply } from "./mailText";
+import { adoptMockSmtp } from "./mock";
 
 const now = () => Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -134,19 +135,27 @@ function probe(setup: AccountSetup, secret: string): ProbeReport[] {
   const imapCert = setup.imap.host.includes("selfhosted") && !setup.imap.trusted_cert_sha256;
   const bad = secret === "wrong";
   const icloud = setup.provider === "icloud";
+  const icloudNonMailLogin =
+    icloud &&
+    setup.login.includes("@") &&
+    !["icloud.com", "me.com", "mac.com"].includes(setup.login.split("@").pop()?.toLowerCase() ?? "");
   const authFail = icloud
-    ? "iCloud refused the password. iCloud needs an app-specific password (not your Apple Account password), and you sign in with your primary iCloud address."
+    ? icloudNonMailLogin
+      ? "Your sign-in was refused. iCloud Mail signs in with your @icloud.com address (Settings > Apple Account > iCloud > iCloud Mail on a Mac/iPhone shows it) and an app-specific password, not your Apple ID email."
+      : "iCloud refused the password. iCloud needs an app-specific password (not your Apple Account password), and you sign in with your primary iCloud address."
     : "The server refused the password. Check it, or create a new app password.";
+  const acceptedLogin = icloud && secret === "bare-only" && setup.login.includes("@") ? setup.login.split("@")[0] : setup.login;
   const imap: ProbeReport = {
     service: "imap",
     ok: !imapCert && !bad,
+    accepted_login: !imapCert && !bad ? acceptedLogin : null,
     steps: [
       { step: "dns", ok: true, message: `Found ${setup.imap.host}.` },
       { step: "tcp", ok: true, message: `Reached port ${setup.imap.port}.` },
       imapCert
         ? { step: "tls", ok: false, message: "This server uses a certificate your computer doesn't know (self-signed). Trust it only if it's your own server.", detail: "certificate signed by unknown authority" }
         : { step: "tls", ok: true, message: "Secure connection (TLS) set up." },
-      ...(imapCert ? [] : [bad ? { step: "auth" as const, ok: false, message: authFail, detail: "NO [AUTHENTICATIONFAILED] (password redacted)" } : { step: "auth" as const, ok: true, message: `Signed in as ${setup.login}.` }]),
+      ...(imapCert ? [] : [bad ? { step: "auth" as const, ok: false, message: authFail, detail: "NO [AUTHENTICATIONFAILED] (password redacted)" } : { step: "auth" as const, ok: true, message: `Signed in as ${acceptedLogin}.` }]),
     ],
     untrusted_cert: imapCert ? { sha256: "5E:3B:91:0C:AA:47:12:9F:8D:21:6E:B0:C3:77:41:2A:9C:5D:E8:10:F4:3B:66:02:7A:D9:1E:88:C2:4F:93:B5", subject: "CN=mail.selfhosted.test", issuer: "CN=mail.selfhosted.test" } : null,
   };
@@ -155,11 +164,12 @@ function probe(setup: AccountSetup, secret: string): ProbeReport[] {
   const smtp: ProbeReport = {
     service: "smtp",
     ok: !bad && fromOwned,
+    accepted_login: !bad ? acceptedLogin : null,
     steps: [
       { step: "dns", ok: true, message: `Found ${setup.smtp.host}.` },
       { step: "tcp", ok: true, message: `Reached port ${setup.smtp.port}.` },
       { step: "tls", ok: true, message: setup.smtp.security === "start_tls" ? "Upgraded to a secure connection (STARTTLS)." : "Secure connection (TLS) set up." },
-      bad ? { step: "auth", ok: false, message: authFail } : { step: "auth", ok: true, message: `Signed in as ${setup.login}.` },
+      bad ? { step: "auth", ok: false, message: authFail } : { step: "auth", ok: true, message: `Signed in as ${acceptedLogin}.` },
       ...(bad
         ? []
         : [
@@ -315,7 +325,37 @@ export async function mailMockInvoke<T>(cmd: string, args: Record<string, unknow
           last_sync: now(),
         };
         ACCOUNTS = [...ACCOUNTS.filter((x) => x.login !== acct.login), acct];
+        if (acct.auth !== "oauth2") {
+          adoptMockSmtp(
+            {
+              name: acct.display_name,
+              email: acct.default_from,
+              server: acct.smtp.host,
+              port: acct.smtp.port,
+              encryption: acct.smtp.security === "implicit_tls" ? "ssl" : acct.smtp.security === "start_tls" ? "tls" : "plain",
+              user: acct.login,
+            },
+            false,
+          );
+        }
         return acct;
+      }
+      case "mail_use_for_patches": {
+        const acct = ACCOUNTS.find((x) => x.id === a.id);
+        if (!acct) throw new Error("No such account.");
+        if (acct.auth === "oauth2") throw new Error("Sending patches with b4 needs an app password (OAuth sign-in isn't supported for patch sending yet).");
+        adoptMockSmtp(
+          {
+            name: acct.display_name,
+            email: acct.default_from,
+            server: acct.smtp.host,
+            port: acct.smtp.port,
+            encryption: acct.smtp.security === "implicit_tls" ? "ssl" : acct.smtp.security === "start_tls" ? "tls" : "plain",
+            user: acct.login,
+          },
+          true,
+        );
+        return undefined;
       }
       case "mail_remove_account":
         ACCOUNTS = ACCOUNTS.filter((x) => x.id !== a.id);

@@ -402,7 +402,7 @@ export function Composer({
 
       <div className="sticky bottom-0 -mx-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/95 p-3 shadow-lg backdrop-blur">
         <div className="text-sm text-muted-foreground">
-          {busy ? <Spinner label={busy} /> : reflected ? <span className="flex items-center gap-1.5"><CheckCircle2 className="size-4 text-success" aria-hidden /> Test sent. Check how it looks in your inbox.</span> : "Tip: send a test to yourself first."}
+          {busy ? <Spinner label={busy} /> : reflected ? <span className="flex items-center gap-1.5"><CheckCircle2 className="size-4 text-success" aria-hidden /> Test delivered only to you. The To/Cc you see are what maintainers will get; nobody else received it.</span> : "Tip: send a test to yourself first."}
         </div>
         <div className="flex gap-2">
           <Button

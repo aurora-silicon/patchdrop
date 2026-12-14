@@ -33,7 +33,7 @@ test("drop, check, send a test to myself; real submit needs the click", async ({
   await expect(modal).not.toContainText("linux-kernel@vger.kernel.org");
   expect(await sent(page)).toHaveLength(0);
   await modal.getByTestId("confirm-send").click();
-  await expect(page.getByText(/Test sent to dev@example.org/)).toBeVisible();
+  await expect(page.getByText(/Test delivered only to you\. The To\/Cc you see are what maintainers will get; nobody else received it\./).first()).toBeVisible();
   expect((await sent(page)).map((s) => s.kind)).toEqual(["test_to_myself"]);
 
   // A real submission needs the human's DCO certification first.

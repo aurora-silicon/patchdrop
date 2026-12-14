@@ -51,7 +51,7 @@ export function SendModal({ preview, onClose, onSent }: { preview: SendPreview |
       onSent(out);
       toast(
         out.kind === "test_to_myself"
-          ? `Test sent to ${out.recipients_delivered.join(", ")}. Check your inbox.`
+          ? "Test delivered only to you. The To/Cc you see are what maintainers will get; nobody else received it."
           : out.kind === "thread_reply"
             ? "Reply sent."
             : `Submitted to ${out.recipients_delivered.length} recipients. PatchDrop will track replies.`,

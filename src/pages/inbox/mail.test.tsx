@@ -5,7 +5,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ToastProvider } from "@/components/common";
 import { mailMockSent, resetMailMock } from "@/lib/mailMock";
 import { InboxPage } from "./Inbox";
+import { Accounts } from "@/pages/accounts/Accounts";
 import { LinkAccount } from "@/pages/accounts/LinkAccount";
+import { api } from "@/lib/api";
 
 const wrap = (ui: React.ReactNode) => render(<ToastProvider><TooltipProvider>{ui}</TooltipProvider></ToastProvider>);
 
@@ -83,6 +85,33 @@ describe("LinkAccount", () => {
     await waitFor(() => expect(linked).toMatchObject({ login: "pat.dev@icloud.com", default_from: "pat@patchdrop.example" }));
   });
 
+  it("warns before testing when a non-iCloud Apple ID is entered for iCloud Mail", async () => {
+    const u = userEvent.setup();
+    wrap(<LinkAccount defaultName="Pat Developer" defaultEmail="pat@patchdrop.example" onLinked={() => {}} />);
+    await u.click(screen.getByTestId("la-find"));
+    const login = await screen.findByLabelText(/primary iCloud address/);
+    await u.type(login, "pat@gmail.com");
+    expect(screen.getByTestId("icloud-login-warning")).toHaveTextContent(
+      "iCloud Mail signs in with your @icloud.com address (Settings > Apple Account > iCloud > iCloud Mail on a Mac/iPhone shows it), not your Apple ID email.",
+    );
+    await u.clear(login);
+    await u.type(login, "pat@icloud.com");
+    expect(screen.queryByTestId("icloud-login-warning")).toBeNull();
+  });
+
+  it("persists the accepted bare iCloud login returned by probe", async () => {
+    const u = userEvent.setup();
+    let linked: { login: string; default_from: string } | null = null;
+    wrap(<LinkAccount defaultName="Pat Developer" defaultEmail="pat@patchdrop.example" onLinked={(a) => (linked = a)} />);
+    await u.click(screen.getByTestId("la-find"));
+    await u.type(await screen.findByLabelText(/primary iCloud address/), "pat.dev@icloud.com");
+    await u.type(screen.getByLabelText("App password"), "bare-only");
+    await u.click(screen.getByTestId("la-test"));
+    await waitFor(() => expect(screen.getByTestId("la-save")).toBeEnabled());
+    await u.click(screen.getByTestId("la-save"));
+    await waitFor(() => expect(linked).toMatchObject({ login: "pat.dev", default_from: "pat@patchdrop.example" }));
+  });
+
   it("asks before trusting a self-signed certificate", async () => {
     const u = userEvent.setup();
     wrap(<LinkAccount defaultName="Pat Developer" defaultEmail="pat@selfhosted.test" onLinked={() => {}} />);
@@ -96,5 +125,46 @@ describe("LinkAccount", () => {
     await u.click(trust);
     await waitFor(() => expect(screen.queryByTestId("trust-prompt")).toBeNull());
     expect(screen.getByTestId("la-save")).toBeEnabled();
+  });
+
+  it("offers sending patches through a linked SMTP account when web relay is active", async () => {
+    const u = userEvent.setup();
+    await api.startWebRelay("Pat Developer", "pat@patchdrop.example");
+    const st = await api.verifyWebRelay("code123");
+    let current = st.identity;
+    const { rerender } = wrap(
+      <Accounts
+        name={current.name}
+        email={current.email}
+        identity={current}
+        onUseRelay={() => {}}
+        onTransportChange={async () => {
+          current = (await api.appState()).identity;
+        }}
+      />,
+    );
+    await u.click(screen.getByTestId("la-find"));
+    await u.type(await screen.findByLabelText(/primary iCloud address/), "pat.dev@icloud.com");
+    await u.type(screen.getByLabelText("App password"), "abcd-efgh-ijkl-mnop");
+    await u.click(screen.getByTestId("la-test"));
+    await waitFor(() => expect(screen.getByTestId("la-save")).toBeEnabled());
+    await u.click(screen.getByTestId("la-save"));
+
+    const switchBtn = await screen.findByTestId("use-for-patches");
+    expect(switchBtn).toHaveTextContent("Send patches through pat.dev@icloud.com");
+    await u.click(switchBtn);
+    await waitFor(async () => {
+      const next = await api.appState();
+      expect(next.identity.transport.kind).toBe("smtp");
+      current = next.identity;
+    });
+    rerender(
+      <ToastProvider>
+        <TooltipProvider>
+          <Accounts name={current.name} email={current.email} identity={current} onUseRelay={() => {}} />
+        </TooltipProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByText("Used for patches")).toBeInTheDocument();
   });
 });

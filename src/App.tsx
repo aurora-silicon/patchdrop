@@ -195,7 +195,13 @@ function Shell() {
               }}
             />
           ))}
-        {view.name === "submissions" && <Submissions subs={subs.filter((s) => s.status !== "draft" || s.versions.some((v) => v.sent_at))} onOpen={(s) => setView({ name: "thread", id: s.id })} onRefresh={setSubs} />}
+        {view.name === "submissions" && (
+          <Submissions
+            subs={subs.filter((s) => s.status !== "draft" || s.versions.some((v) => v.sent_at || v.reflected_at))}
+            onOpen={(s) => setView(s.status === "draft" && !s.versions.some((v) => v.sent_at) ? { name: "compose", id: s.id } : { name: "thread", id: s.id })}
+            onRefresh={setSubs}
+          />
+        )}
         {view.name === "thread" && current && (
           <Thread
             key={current.id}
@@ -210,8 +216,22 @@ function Shell() {
           />
         )}
         {view.name === "inbox" && <InboxPage key={inboxKey} hasAccount={mailAccounts.length > 0} onConnect={() => setView({ name: "accounts" })} />}
-        {view.name === "accounts" && <Accounts name={state.identity.name} email={state.identity.email} onUseRelay={() => setView({ name: "onboarding" })} onChange={(a) => { setMailAccounts(a); api.appState().then(setState).catch(() => {}); }} />}
-        {view.name === "settings" && <Settings state={state} onChange={setState} dark={dark} setDark={setDark} />}
+        {view.name === "accounts" && (
+          <Accounts
+            name={state.identity.name}
+            email={state.identity.email}
+            identity={state.identity}
+            onUseRelay={() => setView({ name: "onboarding" })}
+            onChange={(a) => {
+              setMailAccounts(a);
+              api.appState().then(setState).catch(() => {});
+            }}
+            onTransportChange={() => {
+              api.appState().then(setState).catch(() => {});
+            }}
+          />
+        )}
+        {view.name === "settings" && <Settings state={state} mailAccounts={mailAccounts} onChange={setState} dark={dark} setDark={setDark} />}
       </main>
 
       <SendModal

@@ -249,6 +249,8 @@ pub struct UiProbe {
     ok: bool,
     steps: Vec<UiStep>,
     untrusted_cert: Option<UiCert>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    accepted_login: Option<String>,
 }
 
 fn step_name(s: connect::probe::Step) -> String {
@@ -300,6 +302,7 @@ pub fn ui_probe(service: &'static str, r: &connect::ProbeReport) -> UiProbe {
         ok: r.ok(),
         steps,
         untrusted_cert,
+        accepted_login: r.accepted_login.clone(),
     }
 }
 
