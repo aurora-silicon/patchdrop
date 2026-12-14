@@ -43,7 +43,15 @@ pub fn parse(output: &str) -> Vec<Recipient> {
         if line.is_empty() || !line.contains('@') {
             continue;
         }
-        let (addr, role) = match line.rfind(" (") {
+        // The role follows the address, "Name <address>" or a bare address.
+        // Section names can have parentheses of their own ("maintainer:X86
+        // ARCHITECTURE (32-BIT AND 64-BIT)"), so the role starts at the first
+        // " (" right after the address, not the last one in the line.
+        let role_at = line.match_indices(" (").map(|(i, _)| i).find(|&i| {
+            let addr = &line[..i];
+            addr.ends_with('>') || (addr.contains('@') && !addr.contains([' ', '"']))
+        });
+        let (addr, role) = match role_at {
             Some(i) if line.ends_with(')') => (&line[..i], &line[i + 2..line.len() - 1]),
             _ => (line, ""),
         };
@@ -173,5 +181,48 @@ Jammy Zhou <Jammy.Zhou@amd.com> (blamed_fixes)
             format_address(&r[0]),
             "Alex Deucher <alexander.deucher@amd.com>"
         );
+    }
+
+    #[test]
+    fn section_names_with_parentheses() {
+        // Section names can have parentheses inside the role's own ones.
+        let out = "\
+Tina Maintainer <tina@example.org> (maintainer:X86 ARCHITECTURE (32-BIT AND 64-BIT))
+x86@example.org (maintainer:X86 ARCHITECTURE (32-BIT AND 64-BIT))
+\"H. Reviewer\" <hr@example.org> (reviewer:X86 ARCHITECTURE (32-BIT AND 64-BIT))
+Kim Supporter <kim@example.org> (supporter:KERNEL VIRTUAL MACHINE (KVM),reviewer:FOO DRIVER)
+\"Pat (PJ) Jones\" <pj@example.org> (reviewer:KERNEL VIRTUAL MACHINE (KVM))
+\"Lee (Lab)\" <lee@example.org>
+x86-devel@lists.example.org (open list:X86 ARCHITECTURE (32-BIT AND 64-BIT))
+";
+        let r = parse(out);
+        let got: Vec<_> = r
+            .iter()
+            .map(|r| (r.name.as_str(), r.email.as_str(), r.kind, r.field))
+            .collect();
+        use Field::*;
+        use RecipientKind::*;
+        assert_eq!(
+            got,
+            [
+                ("Tina Maintainer", "tina@example.org", Person, To),
+                ("", "x86@example.org", Person, To),
+                ("H. Reviewer", "hr@example.org", Person, Cc),
+                ("Kim Supporter", "kim@example.org", Person, To),
+                ("Pat (PJ) Jones", "pj@example.org", Person, Cc),
+                ("Lee (Lab)", "lee@example.org", Person, Cc),
+                ("", "x86-devel@lists.example.org", List, Cc),
+            ]
+        );
+        let x86 = "X86 ARCHITECTURE (32-BIT AND 64-BIT)";
+        assert_eq!(r[0].reason, format!("Maintainer of {x86}"));
+        assert_eq!(r[1].reason, format!("Maintainer of {x86}"));
+        assert_eq!(r[2].reason, format!("Reviewer for {x86}"));
+        assert_eq!(r[3].reason, "Maintains KERNEL VIRTUAL MACHINE (KVM)");
+        assert_eq!(r[4].reason, "Reviewer for KERNEL VIRTUAL MACHINE (KVM)");
+        assert_eq!(r[5].reason, "");
+        assert_eq!(r[6].reason, format!("Mailing list for {x86}"));
+        assert_eq!(format_address(&r[1]), "x86@example.org");
+        assert_eq!(format_address(&r[4]), "\"Pat (PJ) Jones\" <pj@example.org>");
     }
 }

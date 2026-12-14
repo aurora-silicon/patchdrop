@@ -189,6 +189,15 @@ print "Rita Reviewer <rita\@example.org> (reviewer:FOO DRIVER)\n";
 print "foo-devel\@lists.example.org (open list:FOO DRIVER)\n";
 "#;
 
+/// The same format for a MAINTAINERS section whose name has parentheses of
+/// its own, like the kernel's "X86 ARCHITECTURE (32-BIT AND 64-BIT)".
+pub const GET_MAINTAINER_PARENS_STUB: &str = r#"#!/usr/bin/env perl
+print "Tina Maintainer <tina\@example.org> (maintainer:X86 ARCHITECTURE (32-BIT AND 64-BIT))\n";
+print "x86\@example.org (maintainer:X86 ARCHITECTURE (32-BIT AND 64-BIT))\n";
+print "\"H. Reviewer\" <hr\@example.org> (reviewer:X86 ARCHITECTURE (32-BIT AND 64-BIT))\n";
+print "x86-devel\@lists.example.org (open list:X86 ARCHITECTURE (32-BIT AND 64-BIT))\n";
+"#;
+
 pub const CHECKPATCH_STUB: &str = r#"#!/usr/bin/env perl
 # Test stub with the output format of the real checkpatch.pl.
 my $f = $ARGV[-1];
@@ -200,6 +209,11 @@ exit 0;
 
 /// A tiny git repo that looks like a kernel tree to PatchDrop.
 pub fn kernel_tree(root: &Path) -> PathBuf {
+    kernel_tree_with(root, GET_MAINTAINER_STUB)
+}
+
+/// The same tree with its own get_maintainer.pl stub.
+pub fn kernel_tree_with(root: &Path, get_maintainer: &str) -> PathBuf {
     let t = root.join("linux");
     std::fs::create_dir_all(t.join("scripts")).unwrap();
     std::fs::create_dir_all(t.join("drivers/foo")).unwrap();
@@ -209,7 +223,7 @@ pub fn kernel_tree(root: &Path) -> PathBuf {
     )
     .unwrap();
     std::fs::write(t.join("Kconfig"), "# fixture\n").unwrap();
-    std::fs::write(t.join("scripts/get_maintainer.pl"), GET_MAINTAINER_STUB).unwrap();
+    std::fs::write(t.join("scripts/get_maintainer.pl"), get_maintainer).unwrap();
     std::fs::write(t.join("scripts/checkpatch.pl"), CHECKPATCH_STUB).unwrap();
     std::fs::write(
         t.join("drivers/foo/foo.c"),
