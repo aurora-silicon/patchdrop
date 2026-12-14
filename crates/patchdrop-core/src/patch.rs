@@ -228,19 +228,57 @@ impl Patch {
     }
 }
 
-/// The trailing block of `Key: value` lines of a commit message.
+/// A `Key: value` line as git reads trailers: letters, digits and dashes,
+/// then optional blanks before the colon. Any key, not only [`KNOWN_TRAILERS`].
+static TRAILER_LINE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]+[ \t]*:").expect("trailer line regex"));
+
+/// The trailer block of a commit message. It always holds what this read
+/// before: the run of [`KNOWN_TRAILERS`] lines, with the space-led lines
+/// between them, that ends the message. When git's rule
+/// (git-interpret-trailers(1)) takes the last paragraph as trailers, the block
+/// takes in that whole paragraph as well. Git takes it when every line in it is
+/// a trailer, or when it has a `Signed-off-by: ` or `(cherry picked from commit `
+/// line and at least a quarter of its lines are trailers; a line that starts
+/// with whitespace continues the trailer above it. So the note a maintainer
+/// adds between sign-offs (`[name: changed x]`, as the kernel's
+/// Documentation/maintainer/modifying-patches.rst shows it) stays inside the
+/// block, and a sign-off typed straight under the text, in a paragraph git
+/// doesn't take, still counts.
 pub fn trailer_block(message: &str) -> Vec<String> {
     let lines: Vec<&str> = message.trim_end().lines().collect();
-    let mut start = lines.len();
-    while start > 0 {
-        let l = lines[start - 1];
-        if parse_trailer(l).is_some() || (l.starts_with(' ') && start < lines.len()) {
-            start -= 1;
+    let mut from = lines.len();
+    while from > 0 {
+        let l = lines[from - 1];
+        if parse_trailer(l).is_some() || (l.starts_with(' ') && from < lines.len()) {
+            from -= 1;
         } else {
             break;
         }
     }
-    lines[start..].iter().map(|s| s.to_string()).collect()
+    let start = lines
+        .iter()
+        .rposition(|l| l.trim().is_empty())
+        .map_or(0, |i| i + 1);
+    let (mut trailers, mut others, mut git_made, mut in_trailer) = (0, 0, false, false);
+    for l in &lines[start..] {
+        if in_trailer && l.starts_with([' ', '\t']) {
+            continue;
+        }
+        let by_git =
+            l.starts_with("Signed-off-by: ") || l.starts_with("(cherry picked from commit ");
+        git_made |= by_git;
+        in_trailer = by_git || TRAILER_LINE_RE.is_match(l);
+        if in_trailer {
+            trailers += 1;
+        } else {
+            others += 1;
+        }
+    }
+    if trailers > 0 && (others == 0 || (git_made && 3 * trailers >= others)) {
+        from = from.min(start);
+    }
+    lines[from..].iter().map(|s| s.to_string()).collect()
 }
 
 /// Insert trailers above the author's Signed-off-by (the order b4 uses), skipping duplicates.
@@ -608,6 +646,108 @@ mod tests {
             append_signoff("Fix.\n\nThanks Example Dev <dev@example.org>.", me)
                 .ends_with("\n\nSigned-off-by: Example Dev <dev@example.org>\n")
         );
+    }
+
+    #[test]
+    fn trailer_block_is_the_last_paragraph_as_git_finds_it() {
+        let ann = "Ann Author <ann@example.org>";
+        let me = "Example Dev <dev@example.org>";
+        // A note on a changed patch, between the sign-offs, as
+        // modifying-patches.rst shows it: Ann's sign-off still counts.
+        let noted = format!("Fix it.\n\nSigned-off-by: {ann}\n[dev@example.org: return -ENODEV]");
+        assert_eq!(trailer_block(&noted).len(), 2);
+        assert_eq!(
+            append_signoff(&noted, me),
+            format!("{noted}\nSigned-off-by: {me}\n")
+        );
+        // `git cherry-pick -x` puts its line after the trailers.
+        let picked = format!(
+            "Fix it.\n\nSigned-off-by: {ann}\n(cherry picked from commit 0123456789abcdef0123456789abcdef01234567)"
+        );
+        assert_eq!(
+            append_signoff(&picked, me),
+            format!("{picked}\nSigned-off-by: {me}\n")
+        );
+        // A trailer key outside KNOWN_TRAILERS is still a trailer: no blank line before the sign-off.
+        let bisected = "Fix it.\n\nBisected-by: Bea Bisect <bea@example.org>";
+        assert_eq!(
+            append_signoff(bisected, me),
+            format!("{bisected}\nSigned-off-by: {me}\n")
+        );
+        // A tag already above the note is not added again.
+        let reviewed = format!(
+            "Fix it.\n\nReviewed-by: R <r@x>\nSigned-off-by: {ann}\n[dev@example.org: return -ENODEV]"
+        );
+        let tag = Trailer {
+            key: "Reviewed-by".into(),
+            value: "R <r@x>".into(),
+        };
+        assert_eq!(add_trailers_to_message(&reviewed, &[tag]), reviewed);
+        // Prose that ends the message is not a trailer block, and neither is a
+        // paragraph git doesn't take, unless known trailers end it.
+        assert!(trailer_block("Fix it.\n\nThis was seen on boot. See the log.").is_empty());
+        assert!(trailer_block("Fix it.\n\nSigned-off-by: A <a@x>\n\nMore prose.").is_empty());
+        assert!(trailer_block("Fix.\n\n[a note]\nBisected-by: B <b@x>").is_empty());
+        // Git takes no block under four lines of text, but the sign-off that
+        // ends the message still counts, as it did before.
+        assert_eq!(
+            trailer_block("Fix.\n\nOne.\nTwo.\nThree.\nFour.\nSigned-off-by: A <a@x>"),
+            vec!["Signed-off-by: A <a@x>"]
+        );
+    }
+
+    #[test]
+    fn signoff_typed_under_the_text_is_not_doubled() {
+        let me = "Example Dev <dev@example.org>";
+        let text = "Fix it.\n\nOne.\nTwo.\nThree.\nFour.";
+        // More text lines than git's rule allows, or a spelling git doesn't
+        // write: the sender's own sign-off is found, and Certify adds none.
+        let mine = format!("{text}\nSigned-off-by: {me}");
+        assert_eq!(append_signoff(&mine, me), mine);
+        let lower = format!("Fix it.\n\nOne.\nsigned-off-by: {me}");
+        assert_eq!(append_signoff(&lower, me), lower);
+        // A tag already in such a run is not added again on a reroll: two
+        // trailers under seven lines of text are too few for git's rule.
+        let tagged =
+            format!("{text}\nFive.\nSix.\nSeven.\nReviewed-by: R <r@x>\nSigned-off-by: {me}");
+        let tag = Trailer {
+            key: "Reviewed-by".into(),
+            value: "R <r@x>".into(),
+        };
+        assert_eq!(add_trailers_to_message(&tagged, &[tag]), tagged);
+    }
+
+    /// A one-patch `git format-patch` message from `author` with this commit message body.
+    fn format_patch(author: &str, body: &str) -> String {
+        format!(
+            "From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\n\
+             From: {author}\n\
+             Date: Fri, 28 Nov 2026 10:00:00 +0000\n\
+             Subject: [PATCH] foo: return an error when the device is absent\n\
+             \n\
+             {body}\n\
+             ---\n\
+             diff --git a/drivers/foo/foo.c b/drivers/foo/foo.c\n\
+             --- a/drivers/foo/foo.c\n\
+             +++ b/drivers/foo/foo.c\n\
+             @@ -1 +1 @@\n\
+             -\treturn 0;\n\
+             +\treturn -ENODEV;\n"
+        )
+    }
+
+    #[test]
+    fn someone_elses_signoff_is_found_under_a_note_or_the_text() {
+        let ann = "Ann Author <ann@example.org>";
+        let why = "foo() reported success even without a device.";
+        for body in [
+            format!("{why}\n\nSigned-off-by: {ann}\n[dev@example.org: return -ENODEV, not -EINVAL]"),
+            format!("{why}\nThe probe result was never checked.\nThe caller used a missing device.\nSeen on every boot.\nSigned-off-by: {ann}"),
+            format!("{why}\nsigned-off-by: {ann}"),
+        ] {
+            let p = parse_patch(&format_patch(ann, &body)).expect("parse");
+            assert_eq!(p.signed_off_by(), vec![ann], "{body}");
+        }
     }
 
     #[test]
