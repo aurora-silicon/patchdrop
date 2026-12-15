@@ -660,6 +660,175 @@ fn someone_elses_patch_keeps_author_and_signoff_chain() {
         .contains(&format!("Signed-off-by: {ann}\nReviewed-by: Rita Reviewer <rita@example.org>\nSigned-off-by: {ME}\n")));
 }
 
+/// Someone else's patch the sender changed, with the note between the
+/// sign-offs that the kernel's modifying-patches.rst shows: the author's
+/// sign-off still counts, and the sender's goes directly under the note.
+#[test]
+fn noted_change_to_someone_elses_patch_can_be_certified() {
+    let Some(b4) = find_b4() else {
+        eprintln!("SKIP: b4 not found (set PATCHDROP_B4)");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let tree = kernel_tree(tmp.path());
+    let smtp = MockSmtp::start();
+    let http = MockHttp::start();
+    let (hub, _) = hub(tmp.path(), smtp.port, &http, b4);
+    hub.lock().kernel_tree = Some(tree);
+    let ann = "Ann Author <ann@example.org>";
+    let note = "[dev@example.org: return -ENODEV, not -EINVAL]";
+    let p = patch_file(tmp.path(), "0001-foo.patch", ann);
+    let text = std::fs::read_to_string(&p).unwrap().replace(
+        &format!("Signed-off-by: {ann}\n"),
+        &format!("Signed-off-by: {ann}\n{note}\n"),
+    );
+    std::fs::write(&p, text).unwrap();
+    let sub = hub
+        .stage_patch(
+            StageRequest {
+                paths: vec![p],
+                ..Default::default()
+            },
+            "ui",
+        )
+        .expect("stage");
+    let pf = sub.preflight.clone().unwrap();
+    let dco = pf.dco.clone().unwrap();
+    assert_eq!(
+        dco.patches[0].state,
+        PatchDcoState::Missing,
+        "{:?}",
+        pf.blockers
+    );
+    assert!(dco.patches[0].author_signed);
+    assert_eq!(sub.patches[0].signed_off_by, vec![ann]);
+
+    let c = hub.certify_dco(&sub.id, tick(1)).expect("certify");
+    let pt = &c.patches[0];
+    assert_eq!(pt.signed_off_by, vec![ann, ME], "author first, sender last");
+    assert!(
+        pt.message.ends_with(&format!(
+            "Signed-off-by: {ann}\n{note}\nSigned-off-by: {ME}"
+        )),
+        "one trailer block, sender appended: {}",
+        pt.message
+    );
+    assert!(c.preflight.as_ref().unwrap().ok, "{:?}", c.preflight);
+    let r = hub.render(&sub.id).unwrap();
+    let m = r.iter().find(|m| m.raw.contains("diff --git")).unwrap();
+    assert!(
+        m.raw.contains(&format!(
+            "Signed-off-by: {ann}\n{note}\nSigned-off-by: {ME}\n"
+        )),
+        "{}",
+        m.raw
+    );
+}
+
+/// Three more lines of text, so the fixture's sign-off sits straight under four
+/// lines of text with no blank line: git takes no trailer block there.
+const GLUED: &str = "The probe result was never checked.\n\
+                     The caller then used a missing device.\n\
+                     Seen on every boot without one.\n";
+
+/// Someone else's sign-off typed straight under the text still counts.
+#[test]
+fn someone_elses_signoff_under_the_text_can_be_certified() {
+    let Some(b4) = find_b4() else {
+        eprintln!("SKIP: b4 not found (set PATCHDROP_B4)");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let tree = kernel_tree(tmp.path());
+    let smtp = MockSmtp::start();
+    let http = MockHttp::start();
+    let (hub, _) = hub(tmp.path(), smtp.port, &http, b4);
+    hub.lock().kernel_tree = Some(tree);
+    let ann = "Ann Author <ann@example.org>";
+    let p = patch_file(tmp.path(), "0001-foo.patch", ann);
+    let text = std::fs::read_to_string(&p).unwrap().replace(
+        &format!("\n\nSigned-off-by: {ann}\n"),
+        &format!("\n{GLUED}Signed-off-by: {ann}\n"),
+    );
+    std::fs::write(&p, text).unwrap();
+    let sub = hub
+        .stage_patch(
+            StageRequest {
+                paths: vec![p],
+                ..Default::default()
+            },
+            "ui",
+        )
+        .expect("stage");
+    let pf = sub.preflight.clone().unwrap();
+    assert_eq!(
+        pf.dco.as_ref().unwrap().patches[0].state,
+        PatchDcoState::Missing,
+        "{:?}",
+        pf.blockers
+    );
+    assert_eq!(sub.patches[0].signed_off_by, vec![ann]);
+    let c = hub.certify_dco(&sub.id, tick(1)).expect("certify");
+    assert_eq!(
+        c.patches[0].signed_off_by,
+        vec![ann, ME],
+        "author first, sender last"
+    );
+}
+
+/// The sender's own sign-off typed straight under the text: Certify finds it
+/// and adds no second one, and the mail carries it once.
+#[test]
+fn own_signoff_under_the_text_is_not_doubled() {
+    let Some(b4) = find_b4() else {
+        eprintln!("SKIP: b4 not found (set PATCHDROP_B4)");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let tree = kernel_tree(tmp.path());
+    let smtp = MockSmtp::start();
+    let http = MockHttp::start();
+    let (hub, _) = hub(tmp.path(), smtp.port, &http, b4);
+    hub.lock().kernel_tree = Some(tree);
+    let p = patch_file(tmp.path(), "0001-foo.patch", ME);
+    let text = std::fs::read_to_string(&p).unwrap().replace(
+        &format!("\n\nSigned-off-by: {ME}\n"),
+        &format!("\n{GLUED}Signed-off-by: {ME}\n"),
+    );
+    std::fs::write(&p, text).unwrap();
+    let sub = hub
+        .stage_patch(
+            StageRequest {
+                paths: vec![p],
+                ..Default::default()
+            },
+            "ui",
+        )
+        .expect("stage");
+    let pf = sub.preflight.clone().unwrap();
+    assert_eq!(
+        pf.dco.as_ref().unwrap().patches[0].state,
+        PatchDcoState::Signed,
+        "{:?}",
+        pf.blockers
+    );
+    let before = sub.patches[0].message.clone();
+    let c = hub.certify_dco(&sub.id, tick(1)).expect("certify");
+    assert_eq!(
+        c.patches[0].message, before,
+        "already signed: no second sign-off"
+    );
+    assert!(c.dco_certifications[0].added_to.is_empty());
+    let r = hub.render(&sub.id).unwrap();
+    let m = r.iter().find(|m| m.raw.contains("diff --git")).unwrap();
+    assert_eq!(
+        m.raw.matches(&format!("Signed-off-by: {ME}")).count(),
+        1,
+        "{}",
+        m.raw
+    );
+}
+
 /// A patch whose author never signed off can't be certified or sent.
 #[test]
 fn author_without_signoff_blocks() {
