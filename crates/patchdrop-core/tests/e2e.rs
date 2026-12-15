@@ -13,6 +13,7 @@ use patchdrop_core::config::{Identity, SmtpEncryption, Transport};
 use patchdrop_core::dco::{DcoCertification, PatchDcoState, DCO_VERSION};
 use patchdrop_core::hub::{Backend, EventLog, Hub, Metadata, UiEvent};
 use patchdrop_core::lore::{LoreClient, PatchworkClient};
+use patchdrop_core::maintainers::Field;
 use patchdrop_core::send::SendSecrets;
 use patchdrop_core::thread::Status;
 use patchdrop_core::workspace::{Paths, StageRequest, Workspace};
@@ -552,4 +553,82 @@ fn author_without_signoff_blocks() {
     let s = hub.get(&sub.id).unwrap();
     assert!(s.patches[0].signed_off_by.is_empty(), "nothing added");
     assert!(s.dco_certifications.is_empty());
+}
+
+/// get_maintainer.pl names the MAINTAINERS section in each role, and some
+/// section names have parentheses of their own. Everyone it lists still gets
+/// the patch: maintainers in To, the reviewer and the list in Cc.
+#[test]
+fn section_names_with_parentheses_keep_every_recipient() {
+    let Some(b4) = find_b4() else {
+        eprintln!("SKIP: b4 not found (set PATCHDROP_B4)");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let tree = kernel_tree_with(tmp.path(), GET_MAINTAINER_PARENS_STUB);
+    let smtp = MockSmtp::start();
+    let http = MockHttp::start();
+    let (hub, _) = hub(tmp.path(), smtp.port, &http, b4);
+    hub.lock().kernel_tree = Some(tree);
+    let p = patch_file(tmp.path(), "0001-foo.patch", ME);
+    let sub = hub
+        .stage_patch(
+            StageRequest {
+                paths: vec![p],
+                ..Default::default()
+            },
+            "ui",
+        )
+        .expect("stage");
+    let emails: Vec<_> = sub.recipients.iter().map(|r| r.email.as_str()).collect();
+    assert_eq!(
+        emails,
+        [
+            "tina@example.org",
+            "x86@example.org",
+            "hr@example.org",
+            "x86-devel@lists.example.org"
+        ]
+    );
+    let fields: Vec<_> = sub.recipients.iter().map(|r| r.field).collect();
+    assert_eq!(fields, [Field::To, Field::To, Field::Cc, Field::Cc]);
+    let section = "X86 ARCHITECTURE (32-BIT AND 64-BIT)";
+    assert_eq!(sub.recipients[0].reason, format!("Maintainer of {section}"));
+    assert_eq!(
+        sub.recipients[3].reason,
+        format!("Mailing list for {section}")
+    );
+    hub.certify_dco(&sub.id, tick(1)).expect("certify");
+    let r = hub.render(&sub.id).unwrap();
+    let (to, cc) = (r[0].to.join(", "), r[0].cc.join(", "));
+    assert!(
+        to.contains("<tina@example.org>") && to.contains("x86@example.org"),
+        "To: {to}"
+    );
+    assert!(
+        cc.contains("<hr@example.org>") && cc.contains("x86-devel@lists.example.org"),
+        "Cc: {cc}"
+    );
+
+    let req = hub
+        .request_user_send_approval(&sub.id, SendKind::SubmitToMaintainers, "", "ui")
+        .unwrap();
+    let out = hub
+        .confirm_send(&req.id, &SendSecrets::default())
+        .expect("send");
+    let d = smtp.delivered();
+    assert_eq!(d.len(), 1);
+    for who in [
+        "tina@example.org",
+        "x86@example.org",
+        "hr@example.org",
+        "x86-devel@lists.example.org",
+    ] {
+        assert!(d[0].rcpt.iter().any(|r| r == who), "{who}: {:?}", d[0].rcpt);
+        assert!(
+            out.recipients_delivered.iter().any(|r| r == who),
+            "{who}: {:?}",
+            out.recipients_delivered
+        );
+    }
 }
