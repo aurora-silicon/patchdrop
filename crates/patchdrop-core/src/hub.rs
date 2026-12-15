@@ -403,14 +403,26 @@ impl Hub {
             return Ok(sub);
         }
         let mut all: Vec<Message> = Vec::new();
+        let mut failure = None;
         for m in &ids {
-            if let Ok(msgs) = self.lore.fetch_thread(m) {
-                for x in msgs {
-                    if !all.iter().any(|y| y.msgid == x.msgid) {
-                        all.push(x);
+            match self.lore.fetch_thread(m) {
+                Ok(msgs) => {
+                    for x in msgs {
+                        if !all.iter().any(|y| y.msgid == x.msgid) {
+                            all.push(x);
+                        }
                     }
                 }
+                Err(e) => failure = Some(e),
             }
+        }
+        if all.is_empty() {
+            // Every fetch failed, so this call learned nothing about the
+            // thread: report that instead of replacing what was known (the
+            // status, CI results and replies) with those of an empty thread.
+            return Err(
+                failure.map_or_else(|| CoreError::Invalid("Empty thread".into()), CoreError::Net)
+            );
         }
         all.sort_by_key(|m| m.timestamp);
         let me = self.lock().ws.identity.email.clone();
