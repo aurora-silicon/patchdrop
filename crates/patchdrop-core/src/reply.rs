@@ -1,6 +1,7 @@
 //! Mailing-list-correct replies: 75-column plain text, interleaved quoting, threading headers.
 
 use crate::thread::Message;
+use crate::workspace::email_of;
 use serde::{Deserialize, Serialize};
 
 pub const WRAP: usize = 75;
@@ -77,8 +78,9 @@ pub fn draft_for(parent: &Message, me: &str) -> ReplyDraft {
     if references.last() != Some(&parent.msgid) {
         references.push(parent.msgid.clone());
     }
-    let me_lc = me.to_ascii_lowercase();
-    let not_me = |a: &String| !a.to_ascii_lowercase().contains(&me_lc) || me_lc.is_empty();
+    // Whole addresses: xdev@example.org is not dev@example.org.
+    let me = email_of(me);
+    let not_me = |a: &String| me.is_empty() || email_of(a) != me;
     let from = if parent.from_name.is_empty() {
         parent.from_email.clone()
     } else {
@@ -223,5 +225,40 @@ mod tests {
         let mut d = draft_for(&parent(), "dev@example.org");
         d.body = format!("Thanks, will fix.\n\n{}", d.body);
         assert!(lint(&d).iter().any(|l| l.contains("interleaved")));
+    }
+
+    #[test]
+    fn reply_keeps_addresses_that_contain_mine() {
+        let mut p = parent();
+        // Both contain dev@example.org, and both are somebody else.
+        p.cc.push("Dev Junior <xdev@example.org>".into());
+        p.cc.push("linux-dev@example.org".into());
+        let d = draft_for(&p, "dev@example.org");
+        assert_eq!(d.to, vec!["Rita Reviewer <rita@example.org>"]);
+        assert_eq!(
+            d.cc,
+            vec![
+                "dri-devel@lists.freedesktop.org",
+                "Dev Junior <xdev@example.org>",
+                "linux-dev@example.org"
+            ]
+        );
+    }
+
+    #[test]
+    fn reply_leaves_my_own_address_out() {
+        let mut p = parent();
+        // With a name, bare, and in another letter case.
+        p.to = vec![
+            "Example Dev <dev@example.org>".into(),
+            "dev@example.org".into(),
+            "Example Dev <Dev@Example.ORG>".into(),
+        ];
+        let d = draft_for(&p, "dev@example.org");
+        assert_eq!(d.to, vec!["Rita Reviewer <rita@example.org>"]);
+        assert_eq!(d.cc, vec!["dri-devel@lists.freedesktop.org"]);
+        assert_eq!(draft_for(&p, "DEV@example.org"), d);
+        // Without an identity nobody is left out.
+        assert_eq!(draft_for(&p, "").cc.len(), 4);
     }
 }

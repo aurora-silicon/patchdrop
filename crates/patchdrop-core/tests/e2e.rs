@@ -318,6 +318,7 @@ fn full_lifecycle() {
     let thread = format!(
         "From mboxrd@z Thu Jan  1 00:00:00 1970\n{sent}\nFrom mboxrd@z Thu Jan  1 00:00:00 1970\n\
 From: Alex Maintainer <alex@example.org>\nSubject: Re: [RFC PATCH] foo: return an error when the device is absent\n\
+To: Example Dev <dev@example.org>\nCc: Dev Junior <xdev@example.org>, foo-devel@lists.example.org\n\
 Date: Sat, 28 Nov 2026 12:00:00 +0000\nMessage-ID: <alex-r1@example.org>\nIn-Reply-To: <{msgid}>\nReferences: <{msgid}>\n\n\
 On Fri, Dev wrote:\n> foo() reported success even without a device. Return -ENODEV.\n\nMakes sense.\n\n\
 Reviewed-by: Alex Maintainer <alex@example.org>\n"
@@ -408,6 +409,17 @@ Reviewed-by: Alex Maintainer <alex@example.org>\n"
         .expect("reply");
     let d = smtp.delivered();
     assert_eq!(d.len(), 3);
+    // Everyone on the review gets the reply except me: xdev@ is not dev@.
+    let mut rc = d[2].rcpt.clone();
+    rc.sort();
+    assert_eq!(
+        rc,
+        [
+            "alex@example.org",
+            "foo-devel@lists.example.org",
+            "xdev@example.org"
+        ]
+    );
     assert_no_ai_disclosure("reply", &d[2].data);
     assert!(d[2].data.contains("In-Reply-To: <alex-r1@example.org>"));
     assert!(d[2].data.contains("Subject: Re: [RFC PATCH] foo:"));
