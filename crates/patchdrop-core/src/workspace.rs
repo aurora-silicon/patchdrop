@@ -373,6 +373,7 @@ impl Workspace {
             patchwork: None,
             unread: 0,
             human_replies: 0,
+            known_msgids: vec![],
             last_sync: 0,
             reply_draft: None,
             changelog: String::new(),

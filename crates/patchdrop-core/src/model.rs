@@ -96,6 +96,9 @@ pub struct Submission {
     pub unread: u32,
     #[serde(default)]
     pub human_replies: u32,
+    /// Message-IDs the checks for replies have found so far; mail not in here is new.
+    #[serde(default)]
+    pub known_msgids: Vec<String>,
     #[serde(default)]
     pub last_sync: i64,
     #[serde(default)]
