@@ -1,6 +1,7 @@
 //! Turn a lore.kernel.org thread mbox into a clean, chat-style view.
 
 use crate::patch::{parse_subject, parse_trailer, split_mbox, Trailer};
+use crate::workspace::email_of;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -42,7 +43,13 @@ pub fn parse_message(raw: &[u8]) -> Option<Message> {
     let h = &parsed.headers;
     use mailparse::MailHeaderMap;
     let msgid = strip_angles(&h.get_first_value("Message-ID")?);
-    let from = h.get_first_value("From").unwrap_or_default();
+    let mut from = h.get_first_value("From").unwrap_or_default();
+    // The kernel.org relay sends as "Name via B4 Relay
+    // <devnull+name.example.org@kernel.org>", with the sender in X-Original-From.
+    let addr = email_of(&from);
+    if addr.starts_with("devnull+") && addr.ends_with("@kernel.org") {
+        from = h.get_first_value("X-Original-From").unwrap_or(from);
+    }
     let (from_name, from_email) = match mailparse::addrparse(&from)
         .ok()
         .and_then(|l| l.extract_single_info())
@@ -790,6 +797,25 @@ mod tests {
         m.timestamp += 100;
         msgs.push(m);
         assert_eq!(build_view(&msgs, "dev@example.org").status, Status::Applied);
+    }
+
+    #[test]
+    fn relayed_patch_is_from_its_sender() {
+        let parse = |from: &str| {
+            let raw = format!(
+                "From: {from}\nX-Original-From: Example Dev <dev@example.org>\n\
+                 Subject: [PATCH] foo: fix bar\nMessage-ID: <p1@example.org>\n\nFix bar.\n"
+            );
+            parse_message(raw.as_bytes()).unwrap()
+        };
+        let m = parse("Example Dev via B4 Relay <devnull+dev.example.org@kernel.org>");
+        assert_eq!(m.from_name, "Example Dev");
+        assert_eq!(m.from_email, "dev@example.org");
+        assert!(build_view(&[m], "dev@example.org").entries[0].is_author);
+        // Only the relay's own address makes that header count.
+        let m = parse("Someone Else <else@example.org>");
+        assert_eq!(m.from_name, "Someone Else");
+        assert_eq!(m.from_email, "else@example.org");
     }
 
     #[test]
