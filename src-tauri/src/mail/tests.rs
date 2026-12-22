@@ -152,6 +152,13 @@ fn icloud_alias_inbox_reply_and_guarded_send() {
     // Preparing the preview sends nothing.
     assert!(smtp.delivered().is_empty());
 
+    // --- "No working mail?" saves the reply for git send-email, with LF line
+    // ends: git would send a CR as part of the text.
+    let saved = fallback_command(&m, &ui.id).unwrap();
+    let file = std::fs::read_to_string(&saved.mbox_path).unwrap();
+    assert!(!file.contains('\r'), "{file:?}");
+    assert!(file.ends_with("\n\nYes; v2 moves the resume path to the same order.\n"));
+
     // --- The human clicked Send.
     let r = m.confirm_send(preview.request_id.clone()).unwrap();
     assert!(!r.delivered.is_empty());
