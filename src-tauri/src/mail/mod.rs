@@ -1097,11 +1097,15 @@ pub struct Fallback {
 #[tauri::command]
 #[allow(non_snake_case)]
 pub fn mail_fallback_command(m: M<'_>, draftId: String) -> CmdResult<Fallback> {
+    fallback_command(&m, &draftId)
+}
+
+fn fallback_command(m: &MailCtx, draft_id: &str) -> CmdResult<Fallback> {
     let sd = m
         .drafts
         .lock()
         .unwrap()
-        .get(&draftId)
+        .get(draft_id)
         .cloned()
         .ok_or("This draft is gone.")?;
     let out = compose::render(&sd.draft, now()).map_err(err)?;
@@ -1111,7 +1115,9 @@ pub fn mail_fallback_command(m: M<'_>, draftId: String) -> CmdResult<Fallback> {
         "{}.eml",
         patchdrop_core::util::slug(&sd.draft.subject)
     ));
-    patchdrop_core::config::write_private(&path, &out.raw).map_err(err)?;
+    // LF line ends: git send-email would send the CRs as part of the text.
+    let text = String::from_utf8_lossy(&out.raw).replace("\r\n", "\n");
+    patchdrop_core::config::write_private(&path, text.as_bytes()).map_err(err)?;
     let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let mut cmd = format!(
         "git send-email --from={} --suppress-cc=all",
