@@ -357,6 +357,7 @@ impl Hub {
             title,
             mode: prefix.mode,
             version: prefix.version,
+            prefix_extra: prefix.extra,
             status: view.status,
             created: root.timestamp,
             updated: now(),

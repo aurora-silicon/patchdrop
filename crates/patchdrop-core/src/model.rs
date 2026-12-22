@@ -70,6 +70,10 @@ pub struct Submission {
     pub title: String,
     pub mode: Mode,
     pub version: u32,
+    /// The other words of the subject prefix, such as the tree in
+    /// `[PATCH net-next]` (`SubjectPrefix::extra`).
+    #[serde(default)]
+    pub prefix_extra: Vec<String>,
     pub status: Status,
     pub created: i64,
     pub updated: i64,

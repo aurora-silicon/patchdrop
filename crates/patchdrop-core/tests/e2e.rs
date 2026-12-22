@@ -568,6 +568,65 @@ In-Reply-To: <{parent}>\nReferences: <{parent}>\n\nLooks good.\n\n{tag}\n"
     assert!(s.pending_trailers.is_empty(), "{:?}", pending(&s));
 }
 
+/// `git format-patch --subject-prefix='PATCH net-next'` names the tree a patch
+/// is for, and maintainers and their CI read it in the subject: the mail keeps
+/// it, and so does the next version. RESEND is for a version sent again
+/// unchanged, so the next one doesn't have it.
+#[test]
+fn words_of_the_subject_prefix_go_out_with_the_mail() {
+    let Some(b4) = find_b4() else {
+        eprintln!("SKIP: b4 not found (set PATCHDROP_B4)");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let tree = kernel_tree(tmp.path());
+    let smtp = MockSmtp::start();
+    let http = MockHttp::start();
+    let (hub, _) = hub(tmp.path(), smtp.port, &http, b4);
+    hub.lock().kernel_tree = Some(tree);
+    let file = |prefix: &str| {
+        let p = patch_file(tmp.path(), "0001-foo.patch", ME);
+        let text = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, text.replace("[PATCH]", prefix)).unwrap();
+        vec![p]
+    };
+    let title = "foo: return an error when the device is absent";
+
+    let id = hub
+        .stage_patch(
+            StageRequest {
+                paths: file("[PATCH RESEND net-next]"),
+                ..Default::default()
+            },
+            "ui",
+        )
+        .expect("stage")
+        .id;
+    hub.certify_dco(&id, tick(1)).expect("certify");
+    let req = hub
+        .request_user_send_approval(&id, SendKind::SubmitToMaintainers, "", "ui")
+        .unwrap();
+    hub.confirm_send(&req.id, &SendSecrets::default())
+        .expect("send");
+    // b4 folds a subject this long.
+    let mail = smtp.delivered()[0].data.replace("\n ", " ");
+    assert!(
+        mail.contains(&format!("\nSubject: [PATCH RESEND net-next] {title}\n")),
+        "{mail}"
+    );
+
+    // --- v2 without new files
+    hub.reroll(&id, vec![], None, "").expect("reroll");
+    let r = hub.render(&id).unwrap();
+    assert_eq!(r[0].subject, format!("[PATCH net-next v2] {title}"));
+
+    // --- v3 from files for another tree; b4 has an option -n of its own
+    hub.reroll(&id, file("[PATCH -next v3]"), None, "")
+        .expect("reroll");
+    let r = hub.render(&id).unwrap();
+    assert_eq!(r[0].subject, format!("[PATCH -next v3] {title}"));
+}
+
 /// Sending someone else's patch: their authorship and sign-off are kept, the
 /// sender's sign-off goes last and only after the human certified the DCO.
 #[test]

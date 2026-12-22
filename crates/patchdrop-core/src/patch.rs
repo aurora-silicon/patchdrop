@@ -69,6 +69,13 @@ pub fn parse_subject(subject: &str) -> (SubjectPrefix, String) {
             prefix.mode = Mode::Rfc;
         } else if let Some(v) = up.strip_prefix('V').and_then(|v| v.parse::<u32>().ok()) {
             prefix.version = v;
+        } else if let Some(v) = up
+            .strip_prefix("PATCHV")
+            .and_then(|v| v.parse::<u32>().ok())
+        {
+            // `[PATCHv2]`, as some write it.
+            saw_patch = true;
+            prefix.version = v;
         } else if let Some((a, b)) = tok.split_once('/') {
             if let (Ok(a), Ok(b)) = (a.parse(), b.parse()) {
                 prefix.index = Some(a);
@@ -582,6 +589,9 @@ mod tests {
         assert_eq!(p.extra, vec!["net-next"]);
         assert_eq!(p.render(), "[PATCH net-next]");
         assert_eq!(t, "net: x");
+        let (p, t) = parse_subject("[PATCHv3 bpf-next] bpf: x");
+        assert_eq!(p.render(), "[PATCH bpf-next v3]");
+        assert_eq!(t, "bpf: x");
         let (p, t) = parse_subject("[GIT PULL] drm fixes");
         assert_eq!(p.version, 1);
         assert_eq!(t, "[GIT PULL] drm fixes");

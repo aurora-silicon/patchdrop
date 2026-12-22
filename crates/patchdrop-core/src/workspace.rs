@@ -351,6 +351,7 @@ impl Workspace {
             title: first.title.clone(),
             mode: req.mode,
             version: first.prefix.version.max(1),
+            prefix_extra: first.prefix.extra.clone(),
             status: Status::Draft,
             created: now(),
             updated: now(),
@@ -622,7 +623,7 @@ impl Workspace {
         s
     }
 
-    /// Push cover letter, recipients and RFC/PATCH mode into b4's branch state.
+    /// Push cover letter, recipients and subject prefix into b4's branch state.
     pub fn write_cover(&self, sub: &Submission) -> Result<()> {
         let env = self.env(false)?;
         git(&sub.worktree)
@@ -645,6 +646,14 @@ impl Workspace {
             .args(["prep", "--set-prefixes"])
             .args(prefixes.iter().copied())
             .check("Setting PATCH/RFC mode")?;
+        // Written with "=", which takes one word to a call: as an argument of its
+        // own, a word like "-next" would be an option to b4.
+        for word in &sub.prefix_extra {
+            self.b4()?
+                .cmd(&sub.worktree, &env)
+                .args(["prep", &format!("--add-prefixes={word}")])
+                .check("Setting the subject prefix")?;
+        }
         Ok(())
     }
 
@@ -1045,10 +1054,8 @@ impl Workspace {
             .envs(&env)
             .args(["reset", "--quiet", "--hard", &sub.base])
             .check("Preparing the new version")?;
-        let touched: Vec<String> = parse_series(&texts)
-            .iter()
-            .flat_map(|p| p.files.clone())
-            .collect();
+        let parsed = parse_series(&texts);
+        let touched: Vec<String> = parsed.iter().flat_map(|p| p.files.clone()).collect();
         self.widen_sparse(&sub.worktree, &touched, &env)?;
         if let Err(e) = self.apply_texts(sub, &texts, &add) {
             let _ = git(&sub.worktree)
@@ -1059,6 +1066,14 @@ impl Workspace {
             return Err(e);
         }
         sub.version = old_version + 1;
+        match parsed.first() {
+            // Revised files can name another tree.
+            Some(p) if !p.prefix.extra.is_empty() => sub.prefix_extra = p.prefix.extra.clone(),
+            // RESEND is only for a version sent again unchanged.
+            _ => sub
+                .prefix_extra
+                .retain(|w| !w.eq_ignore_ascii_case("RESEND")),
+        }
         let prev_msgid = sub.sent_version(old_version).and_then(|v| v.msgid.clone());
         let tracked = self.tracking(sub).ok();
         let b4_knows_prev = tracked
