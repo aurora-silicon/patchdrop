@@ -668,6 +668,61 @@ mod tests {
     }
 
     #[test]
+    fn patches_sent_through_the_kernel_org_relay() {
+        use crate::cache::CachedMessage;
+        use crate::compose::{reply_to, Identity};
+        // As the relay mails them to everyone in To and Cc, the sender included.
+        let relayed = |id: &str, name: &str, addr: &str, subject: &str, refs: &[&str]| {
+            let from = format!(
+                "{name} via B4 Relay <devnull+{}@kernel.org>",
+                addr.replace('@', ".")
+            );
+            let mut raw = format!("X-Original-From: {name} <{addr}>\r\n").into_bytes();
+            raw.extend(crate::testkit::message(
+                id,
+                &from,
+                "maint@x.org",
+                "linux-foo@vger.kernel.org, dev@kernel.example",
+                subject,
+                "Fri, 27 Nov 2026 10:00:00 +0000",
+                refs,
+                "Fix bar.\n",
+            ));
+            CachedMessage {
+                msgid: id.into(),
+                raw,
+                seen: false,
+                locations: vec![],
+                from_lore: false,
+                added: 0,
+            }
+        };
+        let me = me();
+        let dev = "dev@kernel.example";
+        let cover = "sub-1@kernel.example";
+        let inbox = Inbox::build(
+            &[
+                relayed(cover, "Dev", dev, "[PATCH 0/1] foo: fix bar", &[]),
+                relayed("p1@x", "Dev", dev, "[PATCH 1/1] foo: fix bar", &[cover]),
+                relayed("pat@y", "Pat", "pat@y.org", "[PATCH] foo: baz", &[]),
+            ],
+            &me,
+        );
+        // Nobody answered my series: it isn't a reply, and nothing in it is unread.
+        let mine = inbox.thread_of(cover).unwrap();
+        assert_eq!((mine.category, mine.unread), (Category::Other, 0));
+        // Pat's patch is for me to review, and my answer goes to Pat.
+        let pat = &inbox.messages["pat@y"];
+        assert_eq!(pat.category, Category::ReviewRequest);
+        let from = Identity {
+            name: "Dev".into(),
+            email: dev.into(),
+        };
+        let reply = reply_to(&pat.message, &from, &me, 72);
+        assert_eq!(reply.to, ["Pat <pat@y.org>", "maint@x.org"]);
+    }
+
+    #[test]
     fn jwz_threads_missing_parents_and_loops() {
         let k = |id: &str, irt: Option<&str>, refs: &[&str], ts: i64| {
             (
