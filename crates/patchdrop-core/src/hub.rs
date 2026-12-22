@@ -383,6 +383,7 @@ impl Hub {
             patchwork: None,
             unread: 0,
             human_replies: view.human_replies as u32,
+            known_msgids: msgs.iter().map(|m| m.msgid.clone()).collect(),
             last_sync: now(),
             reply_draft: None,
             changelog: String::new(),
@@ -436,8 +437,6 @@ impl Hub {
                 }
             }
         }
-        let prev_count = self.lock().threads.get(id).map(|t| t.len()).unwrap_or(0);
-        let new_count = all.len();
         self.lock().threads.insert(id.to_string(), all);
         self.with_sub(id, |_, s| {
             let current = s.version;
@@ -499,8 +498,19 @@ impl Hub {
                 s.pending_trailers.retain(|t| !carries(&s.patches, t));
             }
             s.human_replies = view.human_replies as u32;
-            if new_count > prev_count && prev_count > 0 {
-                s.unread += (new_count - prev_count) as u32;
+            // Checked before by a version that didn't keep the Message-IDs:
+            // nothing to compare with yet, so this check only notes them.
+            let upgraded = s.known_msgids.is_empty() && s.last_sync > 0;
+            for e in &view.entries {
+                if s.known_msgids.contains(&e.msgid) {
+                    continue;
+                }
+                s.known_msgids.push(e.msgid.clone());
+                // Not the sender's own mail, nor a patch: the kernel.org relay
+                // sends theirs from an address of its own.
+                if !upgraded && !e.is_author && e.patch_index.is_none() {
+                    s.unread += 1;
+                }
             }
             s.last_sync = now();
             Ok(s.clone())

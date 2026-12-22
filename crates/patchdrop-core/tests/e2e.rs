@@ -497,6 +497,7 @@ In-Reply-To: <{parent}>\nReferences: <{parent}>\n\nLooks good.\n\n{tag}\n"
         (s.status, pending(&s)),
         (Status::Acked, vec![alex.to_string()])
     );
+    assert_eq!(s.unread, 1, "Alex's review is new, v1 isn't");
 
     // --- v2 is made with the tag; checking for replies before it is sent
     let s = hub
@@ -547,6 +548,7 @@ In-Reply-To: <{parent}>\nReferences: <{parent}>\n\nLooks good.\n\n{tag}\n"
     let s = hub.sync(&id).unwrap();
     assert_eq!(s.status, Status::Acked);
     assert_eq!(pending(&s), [rita, tess]);
+    assert_eq!(s.unread, 3, "so are Tess's and Rita's tags, v2 isn't");
 
     // --- v3 collects those two and carries all three, once each
     let s = hub.reroll(&id, vec![], None, "").expect("reroll");
