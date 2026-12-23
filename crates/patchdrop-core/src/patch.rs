@@ -101,7 +101,9 @@ pub fn parse_subject(subject: &str) -> (SubjectPrefix, String) {
 ///
 /// PATCH, RFC, the version and the numbering are set elsewhere, and RESEND
 /// only describes one posting, so they are dropped. Anything that could break
-/// the bracketed prefix is dropped too.
+/// the bracketed prefix is dropped too, and so is a word starting with `-`:
+/// these words reach `b4 prep --set-prefixes` as arguments, where `-next` or
+/// `-c` would be read as options. They can come from someone else's mail.
 pub fn subject_keywords<S: AsRef<str>>(words: &[S]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for w in words.iter().flat_map(|w| w.as_ref().split_whitespace()) {
@@ -114,6 +116,7 @@ pub fn subject_keywords<S: AsRef<str>>(words: &[S]) -> Vec<String> {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+'));
         if matches!(up.as_str(), "PATCH" | "RFC" | "RESEND")
             || is_version
+            || w.starts_with('-')
             || !well_formed
             || out.iter().any(|o| o == w)
         {
@@ -824,5 +827,15 @@ mod tests {
             vec!["net-next"]
         );
         assert!(subject_keywords::<&str>(&[]).is_empty());
+        // A word b4 would read as an option never gets through.
+        let (p, _) = parse_subject("[PATCH -next] foo: fix bar");
+        assert!(subject_keywords(&p.extra).is_empty());
+        let (p, _) = parse_subject("[RFC PATCH -next] foo: fix bar");
+        assert!(subject_keywords(&p.extra).is_empty());
+        assert_eq!(subject_keywords(&["net -c"]), vec!["net"]);
+        assert_eq!(
+            subject_keywords(&["net", "--force-revision", "9"]),
+            vec!["net", "9"]
+        );
     }
 }

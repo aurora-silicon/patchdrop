@@ -637,11 +637,13 @@ impl Workspace {
         // "RFC PATCH" (with PATCH listed) makes b4 emit the conventional [RFC PATCH]
         // instead of [PATCH RFC]. Keywords such as the target tree follow, so a
         // netdev fix goes out as [PATCH net 1/2] or [RFC PATCH net-next 1/2].
+        // Filter again: a draft may have been saved before a rule was added.
+        let extra = patch::subject_keywords(&sub.subject_extra);
         let mut prefixes: Vec<&str> = Vec::new();
         if sub.mode == Mode::Rfc {
             prefixes.extend(["RFC", "PATCH"]);
         }
-        prefixes.extend(sub.subject_extra.iter().map(String::as_str));
+        prefixes.extend(extra.iter().map(String::as_str));
         if prefixes.is_empty() {
             // b4 clears its extra prefixes when given a single empty one.
             prefixes.push("");
