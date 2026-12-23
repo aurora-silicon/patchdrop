@@ -411,6 +411,8 @@ struct MetaArgs {
     cover_body: Option<String>,
     testing: Option<String>,
     changelog: Option<String>,
+    #[serde(default)]
+    subject_extra: Option<Vec<String>>,
 }
 
 #[tauri::command]
@@ -427,6 +429,7 @@ async fn set_metadata(
             cover_body: meta.cover_body,
             testing: meta.testing,
             changelog: meta.changelog,
+            subject_extra: meta.subject_extra,
         };
         let s = c.hub.set_submission_metadata(&id, m, "ui").map_err(err)?;
         Ok(s)

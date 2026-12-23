@@ -66,6 +66,9 @@ pub struct Metadata {
     pub cover_body: Option<String>,
     pub testing: Option<String>,
     pub changelog: Option<String>,
+    /// Extra subject keywords such as `net` or `wireless`; an empty list clears them.
+    #[serde(default)]
+    pub subject_extra: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -357,6 +360,7 @@ impl Hub {
             title,
             mode: prefix.mode,
             version: prefix.version,
+            subject_extra: crate::patch::subject_keywords(&prefix.extra),
             status: view.status,
             created: root.timestamp,
             updated: now(),
@@ -613,6 +617,9 @@ impl Backend for Hub {
             }
             if let Some(v) = meta.changelog {
                 s.changelog = v;
+            }
+            if let Some(v) = meta.subject_extra {
+                s.subject_extra = crate::patch::subject_keywords(&v);
             }
             s.last_actor = actor.to_string();
             if !s.worktree.as_os_str().is_empty() {

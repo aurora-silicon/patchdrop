@@ -96,6 +96,37 @@ pub fn parse_subject(subject: &str) -> (SubjectPrefix, String) {
     (prefix, rest)
 }
 
+/// Subject keywords that should travel with every version of a series, such
+/// as the target tree in `[PATCH net 1/2]` or `[PATCH wireless]`.
+///
+/// PATCH, RFC, the version and the numbering are set elsewhere, and RESEND
+/// only describes one posting, so they are dropped. Anything that could break
+/// the bracketed prefix is dropped too, and so is a word starting with `-`:
+/// these words reach `b4 prep --set-prefixes` as arguments, where `-next` or
+/// `-c` would be read as options. They can come from someone else's mail.
+pub fn subject_keywords<S: AsRef<str>>(words: &[S]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in words.iter().flat_map(|w| w.as_ref().split_whitespace()) {
+        let up = w.to_ascii_uppercase();
+        let is_version = up
+            .strip_prefix('V')
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+        let well_formed = w
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+'));
+        if matches!(up.as_str(), "PATCH" | "RFC" | "RESEND")
+            || is_version
+            || w.starts_with('-')
+            || !well_formed
+            || out.iter().any(|o| o == w)
+        {
+            continue;
+        }
+        out.push(w.to_string());
+    }
+    out
+}
+
 /// A trailer such as `Reviewed-by: Jane Doe <jane@example.org>`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Trailer {
@@ -783,5 +814,28 @@ mod tests {
     fn splits_mbox() {
         let two = format!("{SAMPLE}{SAMPLE}");
         assert_eq!(split_mbox(&two).len(), 2);
+    }
+
+    #[test]
+    fn keeps_tree_keywords_only() {
+        let (p, _) = parse_subject("[PATCH net 1/2] net: thunderbolt: x");
+        assert_eq!(subject_keywords(&p.extra), vec!["net"]);
+        let (p, _) = parse_subject("[RESEND PATCH wireless v2] wifi: x");
+        assert_eq!(subject_keywords(&p.extra), vec!["wireless"]);
+        assert_eq!(
+            subject_keywords(&["net-next RFC", "PATCH", "v3", "1/2", "net-next", "a]b", ""]),
+            vec!["net-next"]
+        );
+        assert!(subject_keywords::<&str>(&[]).is_empty());
+        // A word b4 would read as an option never gets through.
+        let (p, _) = parse_subject("[PATCH -next] foo: fix bar");
+        assert!(subject_keywords(&p.extra).is_empty());
+        let (p, _) = parse_subject("[RFC PATCH -next] foo: fix bar");
+        assert!(subject_keywords(&p.extra).is_empty());
+        assert_eq!(subject_keywords(&["net -c"]), vec!["net"]);
+        assert_eq!(
+            subject_keywords(&["net", "--force-revision", "9"]),
+            vec!["net", "9"]
+        );
     }
 }

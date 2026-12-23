@@ -60,7 +60,7 @@ server so Claude Code, Claude Desktop or Cursor can work alongside you:
 | Tool | Does |
 | --- | --- |
 | `stage_patch` | Load patch files or a branch, focus the app, run the checks |
-| `set_submission_metadata` | Fill cover letter, PATCH/RFC mode, testing summary, changelog |
+| `set_submission_metadata` | Fill cover letter, PATCH/RFC mode, subject tree keyword (e.g. `net`), testing summary, changelog |
 | `get_preflight_status` | Plain-English check results and the detected recipients |
 | `list_submissions` | Everything with review status, CI results, unread replies |
 | `get_rfc_discussion` | The cleaned thread, inline comments and harvested tags |
