@@ -70,6 +70,10 @@ pub struct Submission {
     pub title: String,
     pub mode: Mode,
     pub version: u32,
+    /// Extra subject keywords, such as the target tree in `[PATCH net 1/2]`.
+    /// Sent with every version alongside PATCH/RFC (see `patch::subject_keywords`).
+    #[serde(default)]
+    pub subject_extra: Vec<String>,
     pub status: Status,
     pub created: i64,
     pub updated: i64,

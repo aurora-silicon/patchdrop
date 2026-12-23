@@ -48,13 +48,14 @@ pub fn tools() -> Value {
         {
             "name": "set_submission_metadata",
             "title": "Fill in cover letter and notes",
-            "description": "Set the cover letter title/body, PATCH vs RFC mode, the testing summary, or the 'changes in this version' notes of a staged submission. The human sees the changes in the app. Nothing is sent. Signed-off-by lines are refused: only the human signs off.",
+            "description": "Set the cover letter title/body, PATCH vs RFC mode, the subject's tree keyword, the testing summary, or the 'changes in this version' notes of a staged submission. The human sees the changes in the app. Nothing is sent. Signed-off-by lines are refused: only the human signs off.",
             "inputSchema": {
                 "type": "object",
                 "required": ["submission_id"],
                 "properties": {
                     "submission_id": {"type": "string"},
                     "mode": {"type": "string", "enum": ["patch", "rfc"]},
+                    "subject_prefix": {"type": "string", "description": "Keywords after PATCH in every subject, usually the target tree: 'net' gives [PATCH net 1/2], 'wireless' gives [PATCH wireless]. An empty string clears them."},
                     "cover_subject": {"type": "string", "description": "Cover letter title, e.g. 'drm/amdgpu: fix GFX7 on eGPUs'."},
                     "cover_body": {"type": "string", "description": "Plain-English explanation: the problem, the approach and trade-offs."},
                     "testing_summary": {"type": "string", "description": "What was tested and on which hardware."},
@@ -265,9 +266,11 @@ impl McpServer {
                     cover_body: s(a, "cover_body"),
                     testing: s(a, "testing_summary"),
                     changelog: s(a, "changelog"),
+                    subject_extra: s(a, "subject_prefix")
+                        .map(|v| v.split_whitespace().map(String::from).collect()),
                 };
                 let sub = b.set_submission_metadata(&id, meta, "mcp").map_err(e)?;
-                Ok(json!({"submission_id": sub.id, "mode": sub.mode, "cover": sub.cover, "testing_summary": sub.testing, "updated": true}))
+                Ok(json!({"submission_id": sub.id, "mode": sub.mode, "subject_prefix": sub.subject_extra.join(" "), "cover": sub.cover, "testing_summary": sub.testing, "updated": true}))
             }
             "get_preflight_status" => Ok(serde_json::to_value(b.get_preflight_status(&req_id(a)?).map_err(e)?).unwrap()),
             "list_submissions" => Ok(json!({"submissions": b.list_submissions()})),

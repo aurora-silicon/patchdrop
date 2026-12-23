@@ -351,6 +351,7 @@ impl Workspace {
             title: first.title.clone(),
             mode: req.mode,
             version: first.prefix.version.max(1),
+            subject_extra: patch::subject_keywords(&first.prefix.extra),
             status: Status::Draft,
             created: now(),
             updated: now(),
@@ -634,16 +635,21 @@ impl Workspace {
             ])
             .check("Saving the cover letter")?;
         // "RFC PATCH" (with PATCH listed) makes b4 emit the conventional [RFC PATCH]
-        // instead of [PATCH RFC].
-        let prefixes: &[&str] = if sub.mode == Mode::Rfc {
-            &["RFC", "PATCH"]
-        } else {
-            &[""]
-        };
+        // instead of [PATCH RFC]. Keywords such as the target tree follow, so a
+        // netdev fix goes out as [PATCH net 1/2] or [RFC PATCH net-next 1/2].
+        let mut prefixes: Vec<&str> = Vec::new();
+        if sub.mode == Mode::Rfc {
+            prefixes.extend(["RFC", "PATCH"]);
+        }
+        prefixes.extend(sub.subject_extra.iter().map(String::as_str));
+        if prefixes.is_empty() {
+            // b4 clears its extra prefixes when given a single empty one.
+            prefixes.push("");
+        }
         self.b4()?
             .cmd(&sub.worktree, &env)
             .args(["prep", "--set-prefixes"])
-            .args(prefixes.iter().copied())
+            .args(prefixes)
             .check("Setting PATCH/RFC mode")?;
         Ok(())
     }
