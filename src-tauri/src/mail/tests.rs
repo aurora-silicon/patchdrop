@@ -21,7 +21,8 @@ fn rita() -> Vec<u8> {
         &format!("Pat Developer <{ALIAS}>"),
         "amd-gfx@lists.freedesktop.org",
         "Re: [PATCH 1/2] drm/radeon: load VCE firmware first",
-        "Fri, 27 Nov 2026 10:00:00 +0000",
+        // A first sync gets the last 30 days.
+        &patchdrop_core::util::rfc2822(now() - 86400),
         &["vce-v1@patchdrop.example"],
         "On Thu, Pat Developer wrote:\n> Load the firmware before starting VCE.\n\nDoes this also happen after resume?\n\nReviewed-by: Rita Reviewer <rita@amd.example>\n",
     )
